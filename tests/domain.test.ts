@@ -11,14 +11,25 @@ import {
   checklistSchema,
   settingsSchema,
   registrationSchema,
+  categorySchema,
+  activitySchema,
 } from "../src/lib/validation";
 import { localDeadline, dayKey, taskGroups } from "../src/lib/time";
 import { eventTemplates } from "../src/lib/templates";
+import { categoryPlugins, pluginKeys } from "../src/lib/plugins";
 import type { Task } from "../src/lib/types";
+import {
+  CourseActivity,
+  CommitteeActivity,
+  CustomActivity,
+  type ActivityModel,
+} from "../src/lib/activity";
 const task: Task = {
   id: "x",
   course_id: "7a6c61e0-9d80-41e3-bddc-6877f40d2207",
   event_id: null,
+  activity_id: null,
+  part_id: null,
   title: "Makalah",
   description: "",
   deadline_at: "2026-12-31T16:00:00Z",
@@ -172,7 +183,7 @@ test("Schedule slot needs a valid weekday, HH:MM times and end after start", () 
   ])
     assert.equal(scheduleSchema.safeParse({ ...ok, ...bad }).success, false);
 });
-test("Task belongs to exactly one Course or Event", () => {
+test("Task belongs to exactly one Course, Event or Activity", () => {
   const { id, ...payload } = task;
   const eventId = "0f1d5b6a-5c4e-4b1b-9d0a-2f6c1f6f7a11";
   assert.equal(taskSchema.safeParse(payload).success, true);
@@ -187,6 +198,15 @@ test("Task belongs to exactly one Course or Event", () => {
   );
   assert.equal(
     taskSchema.safeParse({ ...payload, course_id: null }).success,
+    false,
+  );
+  assert.equal(
+    taskSchema.safeParse({ ...payload, course_id: null, activity_id: eventId })
+      .success,
+    true,
+  );
+  assert.equal(
+    taskSchema.safeParse({ ...payload, activity_id: eventId }).success,
     false,
   );
 });
@@ -279,4 +299,126 @@ test("daily task needs a title and a valid optional date", () => {
   );
   assert.ok(!dailySchema.safeParse({ title: "  " }).success);
   assert.ok(!dailySchema.safeParse({ title: "A", due_date: "besok" }).success);
+});
+
+test("Category needs a name; Activity period cannot end before it starts", () => {
+  assert.equal(categorySchema.safeParse({ name: "  " }).success, false);
+  assert.equal(categorySchema.parse({ name: "Proyek" }).is_hidden, false);
+  const base = {
+    category_id: "7a6c61e0-9d80-41e3-bddc-6877f40d2207",
+    name: "Panitia Dies Natalis",
+  };
+  assert.equal(activitySchema.parse(base).status, "active");
+  assert.equal(
+    activitySchema.safeParse({
+      ...base,
+      start_date: "2026-12-10",
+      end_date: "2026-12-01",
+    }).success,
+    false,
+  );
+  assert.equal(
+    activitySchema.safeParse({ ...base, status: "deleted" }).success,
+    false,
+  );
+});
+test("Custom Activity is past its period only while active and after its end date", () => {
+  const a = {
+    id: "a",
+    name: "Gemastik",
+    status: "active" as const,
+    end_date: "2026-11-29",
+  };
+  const make = (patch = {}) =>
+    new CustomActivity({ ...a, ...patch }, "Proyek", []);
+  assert.equal(make().isPastPeriod("2026-11-30"), true);
+  assert.equal(make().isPastPeriod("2026-11-29"), false);
+  assert.equal(make({ status: "completed" }).isPastPeriod("2026-12-30"), false);
+  assert.equal(make({ end_date: null }).isPastPeriod("2026-12-30"), false);
+});
+test("Progress is the share of done Tasks, per Activity and per part", () => {
+  const tasks = [
+    { status: "done" as const, part_id: "p" },
+    { status: "todo" as const, part_id: "p" },
+    { status: "done" as const, part_id: null },
+  ];
+  const a = new CustomActivity(
+    { id: "a", name: "Dies Natalis", status: "active", end_date: null },
+    "Kepanitiaan Kampus",
+    tasks,
+    [{ id: "p", name: "Acara", pic: "Rina", is_hidden: false }],
+  );
+  assert.deepEqual(a.progress(), { done: 2, total: 3, percent: 67 });
+  assert.deepEqual(a.parts[0].progress(), { done: 1, total: 2, percent: 50 });
+  assert.deepEqual(a.loose.progress(), { done: 1, total: 1, percent: 100 });
+  assert.deepEqual(
+    new CustomActivity(
+      { id: "b", name: "Kosong", status: "active", end_date: null },
+      "X",
+      [],
+    ).progress(),
+    {
+      done: 0,
+      total: 0,
+      percent: 0,
+    },
+  );
+});
+test("Each activity kind decides when it is past its period (polymorphism)", () => {
+  const today = "2026-11-30";
+  const list: ActivityModel[] = [
+    new CourseActivity({ id: "c", name: "Basis Data", credits: 3 }, [
+      { status: "todo" },
+    ]),
+    new CommitteeActivity(
+      { id: "e", name: "Seminar", deadline_at: "2026-11-20T15:59:00Z" },
+      [{ status: "todo" }],
+      "Asia/Makassar",
+    ),
+    new CommitteeActivity(
+      { id: "f", name: "Bazar", deadline_at: "2026-11-20T15:59:00Z" },
+      [{ status: "done" }],
+      "Asia/Makassar",
+    ),
+  ];
+  assert.deepEqual(
+    list.filter((m) => m.isPastPeriod(today)).map((m) => m.label()),
+    ["Kepanitiaan · Seminar"],
+  );
+});
+test("A Task part is only allowed on an Activity Task", () => {
+  const { id, ...payload } = task;
+  const partId = "0f1d5b6a-5c4e-4b1b-9d0a-2f6c1f6f7a11";
+  assert.equal(
+    taskSchema.safeParse({ ...payload, part_id: partId }).success,
+    false,
+  );
+  assert.equal(
+    taskSchema.safeParse({
+      ...payload,
+      course_id: null,
+      activity_id: partId,
+      part_id: partId,
+    }).success,
+    true,
+  );
+});
+test("Categories accept only known plugins; every plugin has starter parts", () => {
+  assert.equal(
+    categorySchema.parse({ name: "Proyek", plugin: "proyek" }).plugin,
+    "proyek",
+  );
+  assert.equal(categorySchema.parse({ name: "Hobi" }).plugin, null);
+  assert.equal(
+    categorySchema.safeParse({ name: "X", plugin: "hack" }).success,
+    false,
+  );
+  for (const k of pluginKeys) {
+    const p = categoryPlugins[k];
+    assert.ok(p.parts.length > 0 && p.parts.length <= 20, k);
+    assert.ok(
+      p.parts.every((x) => x.length <= 120),
+      k,
+    );
+  }
 });

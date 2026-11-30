@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IANAZone } from "luxon";
 import { templateKeys } from "./templates";
+import { pluginKeys } from "./plugins";
 export const timezoneSchema = z
   .string()
   .refine((v) => IANAZone.isValidZone(v), "Zona waktu tidak valid.");
@@ -18,6 +19,8 @@ export const taskSchema = z
   .object({
     course_id: z.uuid("Pilih mata kuliah.").nullable().default(null),
     event_id: z.uuid("Pilih Event.").nullable().default(null),
+    activity_id: z.uuid("Pilih activity.").nullable().default(null),
+    part_id: z.uuid("Bagian tidak valid.").nullable().default(null),
     title: z.string().trim().min(1, "Judul tugas wajib diisi.").max(200),
     description: z.string().trim().max(5000).default(""),
     deadline_at: z.iso.datetime({ offset: true }),
@@ -25,10 +28,28 @@ export const taskSchema = z
     priority: z.enum(["low", "medium", "high"]).default("medium"),
   })
   .strict()
-  .refine((v) => (v.course_id === null) !== (v.event_id === null), {
-    message: "Pilih tepat satu mata kuliah atau Event.",
-    path: ["course_id"],
+  .refine(
+    (v) =>
+      [v.course_id, v.event_id, v.activity_id].filter((x) => x !== null)
+        .length === 1,
+    {
+      message: "Pilih tepat satu mata kuliah, Event, atau activity.",
+      path: ["course_id"],
+    },
+  )
+  .refine((v) => v.part_id === null || v.activity_id !== null, {
+    message: "Bagian hanya untuk tugas activity.",
+    path: ["part_id"],
   });
+export const partSchema = z
+  .object({
+    activity_id: z.uuid("Activity tidak valid."),
+    name: z.string().trim().min(1, "Nama bagian wajib diisi.").max(120),
+    pic: z.string().trim().max(100).default(""),
+    is_hidden: z.boolean().default(false),
+    position: z.number().int().min(0).max(1000).default(0),
+  })
+  .strict();
 export const eventSchema = z
   .object({
     name: z.string().trim().min(1, "Nama Event wajib diisi.").max(200),
@@ -52,6 +73,34 @@ export const dailySchema = z
     is_done: z.boolean().default(false),
   })
   .strict();
+export const categorySchema = z
+  .object({
+    name: z.string().trim().min(1, "Nama kategori wajib diisi.").max(60),
+    plugin: z.enum(pluginKeys).nullable().default(null),
+    is_hidden: z.boolean().default(false),
+    position: z.number().int().min(0).max(1000).default(0),
+  })
+  .strict();
+export const activitySchema = z
+  .object({
+    category_id: z.uuid("Pilih kategori."),
+    name: z.string().trim().min(1, "Nama activity wajib diisi.").max(200),
+    status: z.enum(["active", "completed", "archived"]).default("active"),
+    start_date: z.iso
+      .date("Tanggal mulai tidak valid.")
+      .nullable()
+      .default(null),
+    end_date: z.iso
+      .date("Tanggal selesai tidak valid.")
+      .nullable()
+      .default(null),
+    is_hidden: z.boolean().default(false),
+  })
+  .strict()
+  .refine((v) => !v.start_date || !v.end_date || v.end_date >= v.start_date, {
+    message: "Tanggal selesai tidak boleh sebelum tanggal mulai.",
+    path: ["end_date"],
+  });
 export const noteSchema = z
   .object({
     content: z

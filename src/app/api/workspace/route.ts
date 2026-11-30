@@ -43,6 +43,20 @@ export async function GET() {
       )
       .eq("user_id", user.id)
       .single(),
+    db
+      .from("categories")
+      .select("id,name,plugin,is_hidden,position")
+      .order("position")
+      .order("created_at"),
+    db
+      .from("activities")
+      .select("id,category_id,name,status,start_date,end_date,is_hidden")
+      .order("created_at"),
+    db
+      .from("activity_parts")
+      .select("id,activity_id,name,pic,is_hidden,position")
+      .order("position")
+      .order("created_at"),
   ]);
   if (results.some((r) => r.error))
     return NextResponse.json(
@@ -62,6 +76,9 @@ export async function GET() {
       events: results[7].data,
       checklist: results[8].data,
       settings: results[9].data,
+      categories: results[10].data,
+      activities: results[11].data,
+      parts: results[12].data,
     },
     { headers: { "Cache-Control": "private, no-store" } },
   );

@@ -11,8 +11,12 @@ import {
   checklistSchema,
   settingsSchema,
   curriculumSchema,
+  categorySchema,
+  activitySchema,
+  partSchema,
 } from "./validation";
 import { eventTemplates } from "./templates";
+import { categoryPlugins, type PluginKey } from "./plugins";
 import { curriculum } from "./udayana";
 import { z } from "zod";
 export async function mutate(req: NextRequest, resource: string, id?: string) {
@@ -27,6 +31,9 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
       "events",
       "checklist_items",
       "settings",
+      "categories",
+      "activities",
+      "activity_parts",
     ].includes(resource)
   )
     return NextResponse.json({ error: "Tidak ditemukan." }, { status: 404 });
@@ -132,7 +139,13 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
                   ? eventSchema
                   : resource === "checklist_items"
                     ? checklistSchema
-                    : taskSchema;
+                    : resource === "categories"
+                      ? categorySchema
+                      : resource === "activities"
+                        ? activitySchema
+                        : resource === "activity_parts"
+                          ? partSchema
+                          : taskSchema;
     const parsed = schema.safeParse(await req.json());
     if (!parsed.success)
       return NextResponse.json(
@@ -152,8 +165,36 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
       if (created.error) throw created.error;
       return NextResponse.json(created.data, { status: 201 });
     }
+    if (resource === "activities" && req.method === "POST") {
+      const a = parsed.data as z.infer<typeof activitySchema>;
+      const category = await db
+        .from("categories")
+        .select("plugin")
+        .eq("id", a.category_id)
+        .maybeSingle();
+      if (category.error) throw category.error;
+      if (!category.data)
+        return NextResponse.json(
+          { error: "Kategori tidak ditemukan." },
+          { status: 404 },
+        );
+      const plugin = categoryPlugins[category.data.plugin as PluginKey];
+      const created = await db.rpc("create_activity", {
+        p_category: a.category_id,
+        p_name: a.name,
+        p_start: a.start_date,
+        p_end: a.end_date,
+        p_parts: plugin ? [...plugin.parts] : [],
+      });
+      if (created.error) throw created.error;
+      return NextResponse.json(created.data, { status: 201 });
+    }
     const values: Record<string, unknown> = { ...parsed.data };
     delete values.template; // only used when an event is created
+    if (resource === "categories" && req.method === "PATCH")
+      delete values.plugin; // set once at install
+    if (resource === "activity_parts" && req.method === "PATCH")
+      delete values.activity_id; // not updatable
     if (resource === "checklist_items" && req.method === "PATCH") {
       delete values.event_id; // not updatable
       delete values.position;
@@ -201,6 +242,27 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
           error:
             "Mata kuliah masih memiliki tugas. Hapus atau pindahkan tugas terlebih dahulu.",
         },
+        { status: 409 },
+      );
+    if (code === "23503" && resource === "categories")
+      return NextResponse.json(
+        {
+          error:
+            "Kategori masih memiliki activity. Hapus activity terlebih dahulu.",
+        },
+        { status: 409 },
+      );
+    if (code === "23503" && resource === "activities")
+      return NextResponse.json(
+        {
+          error:
+            "Activity masih memiliki tugas. Hapus atau pindahkan tugas terlebih dahulu.",
+        },
+        { status: 409 },
+      );
+    if (code === "23505" && resource === "categories")
+      return NextResponse.json(
+        { error: "Kategori dengan nama itu sudah ada." },
         { status: 409 },
       );
     if (err instanceof SyntaxError)

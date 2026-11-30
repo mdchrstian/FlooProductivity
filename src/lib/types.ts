@@ -11,6 +11,8 @@ export type Task = {
   id: string;
   course_id: string | null;
   event_id: string | null;
+  activity_id: string | null;
+  part_id: string | null;
   title: string;
   description: string;
   deadline_at: string;
@@ -29,6 +31,31 @@ export type ChecklistItem = {
   event_id: string;
   label: string;
   is_completed: boolean;
+  position: number;
+};
+export type Category = {
+  id: string;
+  name: string;
+  plugin: string | null;
+  is_hidden: boolean;
+  position: number;
+};
+export type ActivityStatus = "active" | "completed" | "archived";
+export type Activity = {
+  id: string;
+  category_id: string;
+  name: string;
+  status: ActivityStatus;
+  start_date: string | null;
+  end_date: string | null;
+  is_hidden: boolean;
+};
+export type ActivityPart = {
+  id: string;
+  activity_id: string;
+  name: string;
+  pic: string;
+  is_hidden: boolean;
   position: number;
 };
 export type DailyTask = {
@@ -84,11 +111,19 @@ export type Workspace = {
   events: CommitteeEvent[];
   checklist: ChecklistItem[];
   settings: Settings;
+  categories: Category[];
+  activities: Activity[];
+  parts: ActivityPart[];
 };
 export const statuses: Record<Status, string> = {
   todo: "Belum dimulai",
   in_progress: "Sedang dikerjakan",
   done: "Selesai",
+};
+export const activityStatuses: Record<ActivityStatus, string> = {
+  active: "Aktif",
+  completed: "Selesai",
+  archived: "Arsip",
 };
 export const priorities: Record<Priority, string> = {
   low: "Rendah",

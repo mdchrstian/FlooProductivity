@@ -15,8 +15,13 @@ import {
   checklistSchema,
   dailySchema,
   settingsSchema,
+  categorySchema,
+  activitySchema,
+  partSchema,
 } from "@/lib/validation";
 import { eventTemplates } from "@/lib/templates";
+import { categoryPlugins, pluginKeys, type PluginKey } from "@/lib/plugins";
+import { activityModels, customActivity, type PartModel } from "@/lib/activity";
 import {
   committeeLogo,
   curriculum,
@@ -28,18 +33,29 @@ import { localDeadline, formatDeadline, dayKey, taskGroups } from "@/lib/time";
 import {
   statuses,
   priorities,
+  activityStatuses,
   type Course,
   type Task,
   type Note,
   type CommitteeEvent,
   type ScheduleItem,
+  type Category,
+  type Activity,
+  type ActivityPart,
   weekdays,
   type Workspace,
 } from "@/lib/types";
 
 type Editor =
   | { kind: "course"; value?: Course }
-  | { kind: "task"; value?: Task; courseId?: string; eventId?: string }
+  | {
+      kind: "task";
+      value?: Task;
+      courseId?: string;
+      eventId?: string;
+      activityId?: string;
+      partId?: string;
+    }
   | { kind: "event"; value?: CommitteeEvent }
   | { kind: "note"; value?: Note; courseId?: string }
   | { kind: "schedule"; value?: ScheduleItem; courseId?: string }
@@ -272,6 +288,43 @@ export default function WorkspaceShell({
               ? current.daily.map((d) => (d.id === id ? value : d))
               : [...current.daily, value];
           return { ...current, daily };
+        }
+        if (resource === "categories") {
+          const categories = remove
+            ? current.categories.filter((c) => c.id !== id)
+            : id
+              ? current.categories.map((c) => (c.id === id ? value : c))
+              : [...current.categories, value];
+          return { ...current, categories };
+        }
+        if (resource === "activities") {
+          // POST returns { activity, parts }; PATCH returns the activity row.
+          const activities = remove
+            ? current.activities.filter((a) => a.id !== id)
+            : id
+              ? current.activities.map((a) => (a.id === id ? value : a))
+              : [...current.activities, value.activity];
+          // Mirrors ON DELETE CASCADE for parts.
+          const parts = remove
+            ? current.parts.filter((p) => p.activity_id !== id)
+            : id
+              ? current.parts
+              : [...current.parts, ...value.parts];
+          return { ...current, activities, parts };
+        }
+        if (resource === "activity_parts") {
+          const parts = remove
+            ? current.parts.filter((p) => p.id !== id)
+            : id
+              ? current.parts.map((p) => (p.id === id ? value : p))
+              : [...current.parts, value];
+          // Mirrors ON DELETE SET NULL (part_id): the Tasks stay in the Activity.
+          const tasks = remove
+            ? current.tasks.map((t) =>
+                t.part_id === id ? { ...t, part_id: null } : t,
+              )
+            : current.tasks;
+          return { ...current, parts, tasks };
         }
         if (resource === "notes") {
           const notes = remove
@@ -659,28 +712,46 @@ function TaskRows({
     </Empty>
   );
 }
-// A Task belongs to exactly one Course or Event; name + source label for display.
+// A Task belongs to exactly one Course, Event or Activity; name + source label for display.
 function taskContext(data: Workspace, t: Task) {
-  const event = t.event_id && data.events.find((e) => e.id === t.event_id);
-  return event
-    ? { name: event.name, committee: true }
-    : {
-        name: data.courses.find((c) => c.id === t.course_id)?.name,
-        committee: false,
-      };
+  const event = t.event_id && data.events.find((e) => e.id === t.event_id),
+    activity =
+      t.activity_id && data.activities.find((a) => a.id === t.activity_id);
+  return activity
+    ? { name: activity.name, committee: false }
+    : event
+      ? { name: event.name, committee: true }
+      : {
+          name: data.courses.find((c) => c.id === t.course_id)?.name,
+          committee: false,
+        };
 }
-// Hiding a module hides its Tasks everywhere without deleting them.
+// Hiding a module or category hides its Tasks everywhere without deleting them.
 function visibleTasks(data: Workspace) {
+  const shown = new Set(shownActivities(data).map((a) => a.id));
   return data.tasks.filter((t) =>
-    t.event_id
-      ? data.settings.committee_module_enabled
-      : data.settings.academic_module_enabled,
+    t.activity_id
+      ? shown.has(t.activity_id)
+      : t.event_id
+        ? data.settings.committee_module_enabled
+        : data.settings.academic_module_enabled,
+  );
+}
+// Archived or hidden Activities (and those in hidden categories) leave Dashboard, Calendar and the task form.
+function shownActivities(data: Workspace) {
+  return data.activities.filter(
+    (a) =>
+      !a.is_hidden &&
+      a.status !== "archived" &&
+      !data.categories.find((c) => c.id === a.category_id)?.is_hidden,
   );
 }
 function taskPayload(t: Task) {
   return {
     course_id: t.course_id,
     event_id: t.event_id,
+    activity_id: t.activity_id,
+    part_id: t.part_id,
     title: t.title,
     description: t.description,
     deadline_at: t.deadline_at,
@@ -841,7 +912,8 @@ function Dashboard() {
     committee = data.settings.committee_module_enabled,
     hasContent =
       (academic && data.courses.length > 0) ||
-      (committee && data.events.length > 0);
+      (committee && data.events.length > 0) ||
+      shownActivities(data).length > 0;
   const groups = taskGroups(mine, data.settings.timezone, now),
     done = mine.filter((t) => t.status === "done"),
     total = mine.length;
@@ -1213,7 +1285,620 @@ function Dashboard() {
           </div>
         </>
       )}
+      <ActivityPanel />
     </>
+  );
+}
+
+// Increment 4: breakdown of an Activity into parts with a PIC and a progress report.
+function ActivityDetail({ activity }: { activity: Activity }) {
+  const { data, save, busy, notice, edit } = useWorkspace(),
+    [error, setError] = useState(""),
+    [showHidden, setShowHidden] = useState(false);
+  const parts = data.parts.filter((p) => p.activity_id === activity.id),
+    tasks = data.tasks.filter((t) => t.activity_id === activity.id),
+    model = customActivity(data, activity),
+    total = model.progress();
+  async function run(p: Promise<void>) {
+    try {
+      await p;
+    } catch (e) {
+      notice((e as Error).message);
+    }
+  }
+  const update = (p: ActivityPart, patch: Partial<ActivityPart>) =>
+    run(
+      save(
+        "activity_parts",
+        partSchema.parse({
+          activity_id: p.activity_id,
+          name: p.name,
+          pic: p.pic,
+          is_hidden: p.is_hidden,
+          position: p.position,
+          ...patch,
+        }),
+        p.id,
+      ),
+    );
+  const bar = (part: PartModel, actions?: React.ReactNode) => {
+    const p = part.progress(),
+      list = tasks.filter((t) => (t.part_id || "") === part.id);
+    return (
+      <div className={"activity-part" + (part.hidden ? " is-hidden" : "")}>
+        <div className="activity-part-head">
+          <strong>{part.name}</strong>
+          {part.pic && <small>PIC: {part.pic}</small>}
+          <span>{actions}</span>
+        </div>
+        <div className="course-progress">
+          <span>
+            <i style={{ width: p.percent + "%" }} />
+          </span>
+          <small>
+            {p.done} dari {p.total} tugas selesai · {p.percent}%
+          </small>
+        </div>
+        {list.length > 0 && (
+          <ul className="activity-part-tasks">
+            {list.map((t) => (
+              <li key={t.id} className={t.status === "done" ? "completed" : ""}>
+                {t.title} <small>{statuses[t.status]}</small>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  };
+  return (
+    <div className="activity-detail">
+      <p className="activity-summary">
+        Progres keseluruhan: {total.done}/{total.total} tugas · {total.percent}%
+      </p>
+      {parts
+        .filter((p) => showHidden || !p.is_hidden)
+        .map((p) => (
+          <div key={p.id}>
+            {bar(
+              model.parts.find((m) => m.id === p.id)!,
+              <>
+                <button
+                  className="text-button"
+                  disabled={busy || p.is_hidden}
+                  aria-label={"Tambah tugas ke bagian " + p.name}
+                  onClick={() =>
+                    edit({
+                      kind: "task",
+                      activityId: activity.id,
+                      partId: p.id,
+                    })
+                  }
+                >
+                  + Tugas
+                </button>
+                <button
+                  className="text-button"
+                  disabled={busy}
+                  aria-label={
+                    (p.is_hidden
+                      ? "Tampilkan bagian "
+                      : "Sembunyikan bagian ") + p.name
+                  }
+                  onClick={() => update(p, { is_hidden: !p.is_hidden })}
+                >
+                  {p.is_hidden ? "Tampilkan" : "Sembunyikan"}
+                </button>
+                <button
+                  className="text-button"
+                  disabled={busy}
+                  aria-label={"Hapus bagian " + p.name}
+                  onClick={() =>
+                    confirm(
+                      `Hapus bagian "${p.name}"? Tugasnya tetap ada di activity.`,
+                    ) && run(save("activity_parts", undefined, p.id, true))
+                  }
+                >
+                  Hapus
+                </button>
+              </>,
+            )}
+          </div>
+        ))}
+      {model.loose.progress().total > 0 && bar(model.loose)}
+      {parts.some((p) => p.is_hidden) && (
+        <button
+          className="text-button"
+          onClick={() => setShowHidden(!showHidden)}
+        >
+          {showHidden ? "Sembunyikan" : "Tampilkan"}{" "}
+          {parts.filter((p) => p.is_hidden).length} bagian tersembunyi
+        </button>
+      )}
+      <form
+        method="post"
+        className="daily-add"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (busy) return;
+          setError("");
+          const form = e.currentTarget,
+            f = new FormData(form);
+          try {
+            await save(
+              "activity_parts",
+              partSchema.parse({
+                activity_id: activity.id,
+                name: String(f.get("name")),
+                pic: String(f.get("pic")),
+                position: parts.length,
+              }),
+            );
+            form.reset();
+          } catch (err) {
+            setError(validationMessage(err));
+          }
+        }}
+      >
+        <input
+          name="name"
+          placeholder="Bagian baru, misalnya Divisi Acara"
+          aria-label={"Nama bagian di " + activity.name}
+          required
+          maxLength={120}
+        />
+        <input
+          name="pic"
+          className="activity-pic"
+          placeholder="PIC (opsional)"
+          aria-label="Penanggung jawab"
+          maxLength={100}
+        />
+        <button className="primary" disabled={busy}>
+          Tambah bagian
+        </button>
+      </form>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// Increment 1: user-defined categories, each holding Activities (a committee, a project, ...).
+function ActivityPanel() {
+  const { data, save, busy, notice, edit } = useWorkspace(),
+    [error, setError] = useState(""),
+    [showHidden, setShowHidden] = useState(false),
+    [view, setView] = useState<"active" | "completed" | "archived" | "hidden">(
+      "active",
+    ),
+    [open, setOpen] = useState("");
+  const hiddenCount = data.categories.filter((c) => c.is_hidden).length,
+    shown = data.categories.filter((c) => showHidden || !c.is_hidden),
+    today = DateTime.now().setZone(data.settings.timezone).toISODate()!,
+    inView = (a: Activity) =>
+      view === "hidden" ? a.is_hidden : !a.is_hidden && a.status === view;
+  const update = (a: Activity, patch: Partial<Activity>) =>
+    run(
+      save(
+        "activities",
+        activitySchema.parse({
+          category_id: a.category_id,
+          name: a.name,
+          status: a.status,
+          start_date: a.start_date,
+          end_date: a.end_date,
+          is_hidden: a.is_hidden,
+          ...patch,
+        }),
+        a.id,
+      ),
+    );
+  async function run(p: Promise<void>) {
+    try {
+      await p;
+    } catch (e) {
+      notice((e as Error).message);
+    }
+  }
+  async function submit(
+    e: React.FormEvent<HTMLFormElement>,
+    send: (f: FormData) => Promise<void>,
+  ) {
+    e.preventDefault();
+    if (busy) return;
+    setError("");
+    const form = e.currentTarget;
+    try {
+      await send(new FormData(form));
+      form.reset();
+    } catch (err) {
+      setError(validationMessage(err));
+    }
+  }
+  const toggle = (c: Category) =>
+    run(
+      save(
+        "categories",
+        { name: c.name, is_hidden: !c.is_hidden, position: c.position },
+        c.id,
+      ),
+    );
+  // Built-in categories are the existing modules; hiding one flips its module setting.
+  const builtIn = [
+    {
+      key: "academic_module_enabled",
+      name: "Mata Kuliah",
+      href: "/academic",
+      count: data.courses.length,
+    },
+    {
+      key: "committee_module_enabled",
+      name: "Kepanitiaan",
+      href: "/committee",
+      count: data.events.length,
+    },
+  ] as const;
+  const toggleModule = (key: (typeof builtIn)[number]["key"]) =>
+    run(
+      save(
+        "settings",
+        settingsSchema.parse({
+          name: data.profile.name,
+          ...data.settings,
+          [key]: !data.settings[key],
+        }),
+      ),
+    );
+  const period = (a: Activity) =>
+    [a.start_date, a.end_date]
+      .map((d) =>
+        d ? DateTime.fromISO(d).setLocale("id").toFormat("d LLL yyyy") : "…",
+      )
+      .join(" – ");
+  return (
+    <section className="activity-panel">
+      <div className="section-heading">
+        <h2>Activity</h2>
+        {hiddenCount > 0 && (
+          <button
+            className="text-button"
+            onClick={() => setShowHidden(!showHidden)}
+          >
+            {showHidden ? "Sembunyikan" : "Tampilkan"} {hiddenCount} kategori
+            tersembunyi
+          </button>
+        )}
+      </div>
+      <form
+        method="post"
+        className="daily-add"
+        onSubmit={(e) =>
+          submit(e, (f) =>
+            save(
+              "categories",
+              categorySchema.parse({
+                name: String(f.get("name")),
+                position: data.categories.length,
+              }),
+            ),
+          )
+        }
+      >
+        <input
+          name="name"
+          placeholder="Kategori baru, misalnya Proyek atau Organisasi"
+          aria-label="Nama kategori"
+          required
+          maxLength={60}
+        />
+        <button className="primary" disabled={busy}>
+          <Icon name="plus" />
+          Kategori
+        </button>
+      </form>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {(() => {
+        // A plugin is offered until a category with its key or name exists.
+        const taken = new Set(
+          data.categories.flatMap((c) => [c.plugin, c.name.toLowerCase()]),
+        );
+        const offered = pluginKeys.filter(
+          (k) =>
+            !taken.has(k) && !taken.has(categoryPlugins[k].name.toLowerCase()),
+        );
+        return (
+          offered.length > 0 && (
+            <div className="plugin-catalog" aria-label="Katalog plugin">
+              <small>Pasang dari katalog:</small>
+              {offered.map((k: PluginKey) => (
+                <button
+                  key={k}
+                  className="plugin-chip"
+                  disabled={busy}
+                  title={
+                    categoryPlugins[k].description +
+                    ". Bagian awal: " +
+                    categoryPlugins[k].parts.join(", ")
+                  }
+                  aria-label={"Pasang plugin " + categoryPlugins[k].name}
+                  onClick={() =>
+                    run(
+                      save(
+                        "categories",
+                        categorySchema.parse({
+                          name: categoryPlugins[k].name,
+                          plugin: k,
+                          position: data.categories.length,
+                        }),
+                      ),
+                    )
+                  }
+                >
+                  <Icon name="plus" />
+                  {categoryPlugins[k].name}
+                </button>
+              ))}
+            </div>
+          )
+        );
+      })()}
+      <div className="panel activity-category">
+        {builtIn.map((b) => (
+          <div
+            className={
+              "panel-heading" + (data.settings[b.key] ? "" : " is-hidden")
+            }
+            key={b.key}
+          >
+            <h3>
+              <Link href={b.href}>{b.name}</Link>
+            </h3>
+            <span>{b.count}</span>
+            <small>Bawaan</small>
+            <button
+              className="text-button"
+              disabled={busy}
+              onClick={() => toggleModule(b.key)}
+            >
+              {data.settings[b.key] ? "Sembunyikan" : "Tampilkan"}
+            </button>
+          </div>
+        ))}
+      </div>
+      {(() => {
+        // Polymorphic: each activity kind decides for itself when it is past its period.
+        const late = activityModels(data).filter((m) => m.isPastPeriod(today));
+        return (
+          late.length > 0 && (
+            <p className="activity-late activity-late-summary" role="status">
+              Lewat periode: {late.map((m) => m.label()).join(", ")}
+            </p>
+          )
+        );
+      })()}
+      {data.categories.length > 0 && (
+        <div className="tabs" role="group" aria-label="Filter activity">
+          {(
+            [
+              ["active", "Aktif"],
+              ["completed", "Selesai"],
+              ["archived", "Arsip"],
+              ["hidden", "Tersembunyi"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              aria-pressed={view === key}
+              className={view === key ? "active" : ""}
+              onClick={() => setView(key)}
+            >
+              {label} (
+              {
+                data.activities.filter((a) =>
+                  key === "hidden"
+                    ? a.is_hidden
+                    : !a.is_hidden && a.status === key,
+                ).length
+              }
+              )
+            </button>
+          ))}
+        </div>
+      )}
+      {!data.categories.length && (
+        <p className="course-mini-empty">
+          Buat kategori untuk kegiatan di luar tugas biasa, lalu isi dengan
+          activity.
+        </p>
+      )}
+      {view !== "active" &&
+        !data.activities.some(
+          (a) => inView(a) && shown.some((c) => c.id === a.category_id),
+        ) && (
+          <p className="course-mini-empty">Belum ada activity di bagian ini.</p>
+        )}
+      {shown.map((c) => {
+        const items = data.activities.filter(
+          (a) => a.category_id === c.id && inView(a),
+        );
+        // Outside "Aktif" a category only appears when it has matching activities.
+        if (view !== "active" && !items.length) return null;
+        return (
+          <div
+            className={
+              "panel activity-category" + (c.is_hidden ? " is-hidden" : "")
+            }
+            key={c.id}
+          >
+            <div className="panel-heading">
+              <h3>{c.name}</h3>
+              {c.plugin && <small>Plugin</small>}
+              <span>{items.length}</span>
+              <button
+                className="text-button"
+                disabled={busy}
+                onClick={() => toggle(c)}
+              >
+                {c.is_hidden ? "Tampilkan" : "Sembunyikan"}
+              </button>
+              <button
+                className="text-button"
+                disabled={busy}
+                aria-label={"Hapus kategori " + c.name}
+                onClick={() =>
+                  confirm(`Hapus kategori "${c.name}"?`) &&
+                  run(save("categories", undefined, c.id, true))
+                }
+              >
+                Hapus
+              </button>
+            </div>
+            {items.length > 0 && (
+              <div className="task-list">
+                {items.map((a) => (
+                  <div className="activity-item" key={a.id}>
+                    <div className="task-row daily-row">
+                      <div className="task-content">
+                        <button
+                          className="activity-toggle"
+                          aria-expanded={open === a.id}
+                          onClick={() => setOpen(open === a.id ? "" : a.id)}
+                        >
+                          {a.name}
+                        </button>
+                        {customActivity(data, a).isPastPeriod(today) && (
+                          <small className="activity-late">
+                            Lewat periode · tandai Selesai atau Arsip
+                          </small>
+                        )}
+                      </div>
+                      {(a.start_date || a.end_date) && (
+                        <span className="task-due">
+                          <Icon name="calendar" />
+                          {period(a)}
+                        </span>
+                      )}
+                      <span className="task-due">
+                        {(({ done, total }) => `${done}/${total} selesai`)(
+                          customActivity(data, a).progress(),
+                        )}
+                      </span>
+                      <label className="sr-only" htmlFor={"activity-" + a.id}>
+                        Status {a.name}
+                      </label>
+                      <select
+                        id={"activity-" + a.id}
+                        value={a.status}
+                        disabled={busy}
+                        onChange={(e) =>
+                          update(a, {
+                            status: e.target.value as Activity["status"],
+                          })
+                        }
+                      >
+                        {Object.entries(activityStatuses).map(([v, label]) => (
+                          <option key={v} value={v}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                      {view === "active" && (
+                        <button
+                          className="text-button"
+                          disabled={busy || c.is_hidden}
+                          aria-label={"Tambah tugas ke " + a.name}
+                          onClick={() =>
+                            edit({ kind: "task", activityId: a.id })
+                          }
+                        >
+                          + Tugas
+                        </button>
+                      )}
+                      <button
+                        className="text-button"
+                        disabled={busy}
+                        aria-label={
+                          (a.is_hidden ? "Tampilkan " : "Sembunyikan ") + a.name
+                        }
+                        onClick={() => update(a, { is_hidden: !a.is_hidden })}
+                      >
+                        {a.is_hidden ? "Tampilkan" : "Sembunyikan"}
+                      </button>
+                      <button
+                        className="text-button"
+                        disabled={busy}
+                        aria-label={"Hapus " + a.name}
+                        onClick={() =>
+                          confirm(`Hapus activity "${a.name}"?`) &&
+                          run(save("activities", undefined, a.id, true))
+                        }
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                    {open === a.id && <ActivityDetail activity={a} />}
+                  </div>
+                ))}
+              </div>
+            )}
+            {view === "active" && (
+              <form
+                method="post"
+                className="daily-add activity-add"
+                onSubmit={(e) =>
+                  submit(e, (f) =>
+                    save(
+                      "activities",
+                      activitySchema.parse({
+                        category_id: c.id,
+                        name: String(f.get("name")),
+                        start_date: String(f.get("start")) || null,
+                        end_date: String(f.get("end")) || null,
+                      }),
+                    ),
+                  )
+                }
+              >
+                <input
+                  name="name"
+                  placeholder={
+                    "Tambah ke " +
+                    c.name +
+                    (c.plugin && c.plugin in categoryPlugins
+                      ? ` (otomatis berisi ${categoryPlugins[c.plugin as PluginKey].parts.length} bagian)`
+                      : "")
+                  }
+                  aria-label={"Nama activity di " + c.name}
+                  required
+                  maxLength={200}
+                />
+                <input
+                  name="start"
+                  type="date"
+                  aria-label="Tanggal mulai (opsional)"
+                />
+                <input
+                  name="end"
+                  type="date"
+                  aria-label="Tanggal selesai (opsional)"
+                />
+                <button className="primary" disabled={busy}>
+                  Tambah
+                </button>
+              </form>
+            )}
+          </div>
+        );
+      })}
+    </section>
   );
 }
 function AcademicView() {
@@ -2614,23 +3299,37 @@ function EditorDialog({
     committeeEvent = editor.kind === "event" ? editor.value : undefined,
     academicOn = data.settings.academic_module_enabled,
     committeeOn = data.settings.committee_module_enabled,
-    // Task context is "course:<id>" or "event:<id>": exactly one parent.
+    // Task context is "course:<id>", "event:<id>" or "activity:<id>": exactly one parent.
     ctxDefault =
       editor.kind !== "task"
         ? ""
         : task
-          ? task.event_id
-            ? "event:" + task.event_id
-            : "course:" + task.course_id
-          : editor.eventId
-            ? "event:" + editor.eventId
-            : editor.courseId
-              ? "course:" + editor.courseId
-              : academicOn && data.courses[0]
-                ? "course:" + data.courses[0].id
-                : committeeOn && data.events[0]
-                  ? "event:" + data.events[0].id
-                  : "",
+          ? task.activity_id
+            ? "activity:" + task.activity_id
+            : task.event_id
+              ? "event:" + task.event_id
+              : "course:" + task.course_id
+          : editor.activityId
+            ? "activity:" + editor.activityId
+            : editor.eventId
+              ? "event:" + editor.eventId
+              : editor.courseId
+                ? "course:" + editor.courseId
+                : academicOn && data.courses[0]
+                  ? "course:" + data.courses[0].id
+                  : committeeOn && data.events[0]
+                    ? "event:" + data.events[0].id
+                    : shownActivities(data)[0]
+                      ? "activity:" + shownActivities(data)[0].id
+                      : "",
+    [ctx, setCtx] = useState(ctxDefault),
+    ctxParts = ctx.startsWith("activity:")
+      ? data.parts.filter(
+          (p) =>
+            p.activity_id === ctx.slice(9) &&
+            (!p.is_hidden || p.id === task?.part_id),
+        )
+      : [],
     noun = {
       course: "mata kuliah",
       task: "tugas",
@@ -2698,6 +3397,10 @@ function EditorDialog({
             event_id: String(f.get("context")).startsWith("event:")
               ? String(f.get("context")).slice(6)
               : null,
+            activity_id: String(f.get("context")).startsWith("activity:")
+              ? String(f.get("context")).slice(9)
+              : null,
+            part_id: String(f.get("part") || "") || null,
             description: String(f.get("description")),
             deadline_at: localDeadline(
               String(f.get("deadline")),
@@ -3016,7 +3719,12 @@ function EditorDialog({
                 </label>
                 <label>
                   Mata kuliah atau Event
-                  <select name="context" defaultValue={ctxDefault} required>
+                  <select
+                    name="context"
+                    value={ctx}
+                    onChange={(e) => setCtx(e.target.value)}
+                    required
+                  >
                     {academicOn && data.courses.length > 0 && (
                       <optgroup label="Mata kuliah">
                         {data.courses.map((c) => (
@@ -3035,8 +3743,51 @@ function EditorDialog({
                         ))}
                       </optgroup>
                     )}
+                    {data.categories.map((c) => {
+                      const list = data.activities.filter(
+                        (a) =>
+                          a.category_id === c.id &&
+                          (shownActivities(data).includes(a) ||
+                            a.id === task?.activity_id),
+                      );
+                      return (
+                        list.length > 0 && (
+                          <optgroup key={c.id} label={c.name}>
+                            {list.map((a) => (
+                              <option key={a.id} value={"activity:" + a.id}>
+                                {a.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )
+                      );
+                    })}
                   </select>
                 </label>
+                {ctxParts.length > 0 && (
+                  <label>
+                    Bagian (opsional)
+                    <select
+                      name="part"
+                      key={ctx}
+                      defaultValue={
+                        task?.activity_id === ctx.slice(9)
+                          ? task.part_id || ""
+                          : editor.kind === "task"
+                            ? editor.partId || ""
+                            : ""
+                      }
+                    >
+                      <option value="">Tanpa bagian</option>
+                      {ctxParts.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                          {p.pic ? " · " + p.pic : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label>
                   Deskripsi (opsional)
                   <textarea
