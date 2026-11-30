@@ -3388,3 +3388,15 @@ dialog::backdrop {
 .activity-category .panel-heading.is-hidden {
   opacity: 0.6;
 }
+.activity-late {
+  display: block;
+  color: var(--error);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.activity-panel .tabs {
+  margin-bottom: 16px;
+}
+.activity-panel .task-row select {
+  width: auto;
+}

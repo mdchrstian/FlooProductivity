@@ -26,10 +26,17 @@ import {
   isHimaif,
   verifyQuestion,
 } from "@/lib/udayana";
-import { localDeadline, formatDeadline, dayKey, taskGroups } from "@/lib/time";
+import {
+  localDeadline,
+  formatDeadline,
+  dayKey,
+  taskGroups,
+  pastPeriod,
+} from "@/lib/time";
 import {
   statuses,
   priorities,
+  activityStatuses,
   type Course,
   type Task,
   type Note,
@@ -710,9 +717,13 @@ function visibleTasks(data: Workspace) {
         : data.settings.academic_module_enabled,
   );
 }
+// Archived or hidden Activities (and those in hidden categories) leave Dashboard, Calendar and the task form.
 function shownActivities(data: Workspace) {
   return data.activities.filter(
-    (a) => !data.categories.find((c) => c.id === a.category_id)?.is_hidden,
+    (a) =>
+      !a.is_hidden &&
+      a.status !== "archived" &&
+      !data.categories.find((c) => c.id === a.category_id)?.is_hidden,
   );
 }
 function taskPayload(t: Task) {
@@ -1262,9 +1273,31 @@ function Dashboard() {
 function ActivityPanel() {
   const { data, save, busy, notice, edit } = useWorkspace(),
     [error, setError] = useState(""),
-    [showHidden, setShowHidden] = useState(false);
+    [showHidden, setShowHidden] = useState(false),
+    [view, setView] = useState<"active" | "completed" | "archived" | "hidden">(
+      "active",
+    );
   const hiddenCount = data.categories.filter((c) => c.is_hidden).length,
-    shown = data.categories.filter((c) => showHidden || !c.is_hidden);
+    shown = data.categories.filter((c) => showHidden || !c.is_hidden),
+    today = DateTime.now().setZone(data.settings.timezone).toISODate()!,
+    inView = (a: Activity) =>
+      view === "hidden" ? a.is_hidden : !a.is_hidden && a.status === view;
+  const update = (a: Activity, patch: Partial<Activity>) =>
+    run(
+      save(
+        "activities",
+        activitySchema.parse({
+          category_id: a.category_id,
+          name: a.name,
+          status: a.status,
+          start_date: a.start_date,
+          end_date: a.end_date,
+          is_hidden: a.is_hidden,
+          ...patch,
+        }),
+        a.id,
+      ),
+    );
   async function run(p: Promise<void>) {
     try {
       await p;
@@ -1396,14 +1429,53 @@ function ActivityPanel() {
           </div>
         ))}
       </div>
+      {data.categories.length > 0 && (
+        <div className="tabs" role="group" aria-label="Filter activity">
+          {(
+            [
+              ["active", "Aktif"],
+              ["completed", "Selesai"],
+              ["archived", "Arsip"],
+              ["hidden", "Tersembunyi"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              aria-pressed={view === key}
+              className={view === key ? "active" : ""}
+              onClick={() => setView(key)}
+            >
+              {label} (
+              {
+                data.activities.filter((a) =>
+                  key === "hidden"
+                    ? a.is_hidden
+                    : !a.is_hidden && a.status === key,
+                ).length
+              }
+              )
+            </button>
+          ))}
+        </div>
+      )}
       {!data.categories.length && (
         <p className="course-mini-empty">
           Buat kategori untuk kegiatan di luar tugas biasa, lalu isi dengan
           activity.
         </p>
       )}
+      {view !== "active" &&
+        !data.activities.some(
+          (a) => inView(a) && shown.some((c) => c.id === a.category_id),
+        ) && (
+          <p className="course-mini-empty">Belum ada activity di bagian ini.</p>
+        )}
       {shown.map((c) => {
-        const items = data.activities.filter((a) => a.category_id === c.id);
+        const items = data.activities.filter(
+          (a) => a.category_id === c.id && inView(a),
+        );
+        // Outside "Aktif" a category only appears when it has matching activities.
+        if (view !== "active" && !items.length) return null;
         return (
           <div
             className={
@@ -1439,6 +1511,11 @@ function ActivityPanel() {
                   <div className="task-row daily-row" key={a.id}>
                     <div className="task-content">
                       <strong>{a.name}</strong>
+                      {pastPeriod(a, today) && (
+                        <small className="activity-late">
+                          Lewat periode · tandai Selesai atau Arsip
+                        </small>
+                      )}
                     </div>
                     {(a.start_date || a.end_date) && (
                       <span className="task-due">
@@ -1454,13 +1531,44 @@ function ActivityPanel() {
                       }{" "}
                       tugas aktif
                     </span>
+                    <label className="sr-only" htmlFor={"activity-" + a.id}>
+                      Status {a.name}
+                    </label>
+                    <select
+                      id={"activity-" + a.id}
+                      value={a.status}
+                      disabled={busy}
+                      onChange={(e) =>
+                        update(a, {
+                          status: e.target.value as Activity["status"],
+                        })
+                      }
+                    >
+                      {Object.entries(activityStatuses).map(([v, label]) => (
+                        <option key={v} value={v}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                    {view === "active" && (
+                      <button
+                        className="text-button"
+                        disabled={busy || c.is_hidden}
+                        aria-label={"Tambah tugas ke " + a.name}
+                        onClick={() => edit({ kind: "task", activityId: a.id })}
+                      >
+                        + Tugas
+                      </button>
+                    )}
                     <button
                       className="text-button"
-                      disabled={busy || c.is_hidden}
-                      aria-label={"Tambah tugas ke " + a.name}
-                      onClick={() => edit({ kind: "task", activityId: a.id })}
+                      disabled={busy}
+                      aria-label={
+                        (a.is_hidden ? "Tampilkan " : "Sembunyikan ") + a.name
+                      }
+                      onClick={() => update(a, { is_hidden: !a.is_hidden })}
                     >
-                      + Tugas
+                      {a.is_hidden ? "Tampilkan" : "Sembunyikan"}
                     </button>
                     <button
                       className="text-button"
@@ -1477,44 +1585,46 @@ function ActivityPanel() {
                 ))}
               </div>
             )}
-            <form
-              method="post"
-              className="daily-add activity-add"
-              onSubmit={(e) =>
-                submit(e, (f) =>
-                  save(
-                    "activities",
-                    activitySchema.parse({
-                      category_id: c.id,
-                      name: String(f.get("name")),
-                      start_date: String(f.get("start")) || null,
-                      end_date: String(f.get("end")) || null,
-                    }),
-                  ),
-                )
-              }
-            >
-              <input
-                name="name"
-                placeholder={"Tambah ke " + c.name}
-                aria-label={"Nama activity di " + c.name}
-                required
-                maxLength={200}
-              />
-              <input
-                name="start"
-                type="date"
-                aria-label="Tanggal mulai (opsional)"
-              />
-              <input
-                name="end"
-                type="date"
-                aria-label="Tanggal selesai (opsional)"
-              />
-              <button className="primary" disabled={busy}>
-                Tambah
-              </button>
-            </form>
+            {view === "active" && (
+              <form
+                method="post"
+                className="daily-add activity-add"
+                onSubmit={(e) =>
+                  submit(e, (f) =>
+                    save(
+                      "activities",
+                      activitySchema.parse({
+                        category_id: c.id,
+                        name: String(f.get("name")),
+                        start_date: String(f.get("start")) || null,
+                        end_date: String(f.get("end")) || null,
+                      }),
+                    ),
+                  )
+                }
+              >
+                <input
+                  name="name"
+                  placeholder={"Tambah ke " + c.name}
+                  aria-label={"Nama activity di " + c.name}
+                  required
+                  maxLength={200}
+                />
+                <input
+                  name="start"
+                  type="date"
+                  aria-label="Tanggal mulai (opsional)"
+                />
+                <input
+                  name="end"
+                  type="date"
+                  aria-label="Tanggal selesai (opsional)"
+                />
+                <button className="primary" disabled={busy}>
+                  Tambah
+                </button>
+              </form>
+            )}
           </div>
         );
       })}
@@ -3349,24 +3459,25 @@ function EditorDialog({
                         ))}
                       </optgroup>
                     )}
-                    {data.categories
-                      .filter((c) => !c.is_hidden)
-                      .map((c) => {
-                        const list = data.activities.filter(
-                          (a) => a.category_id === c.id,
-                        );
-                        return (
-                          list.length > 0 && (
-                            <optgroup key={c.id} label={c.name}>
-                              {list.map((a) => (
-                                <option key={a.id} value={"activity:" + a.id}>
-                                  {a.name}
-                                </option>
-                              ))}
-                            </optgroup>
-                          )
-                        );
-                      })}
+                    {data.categories.map((c) => {
+                      const list = data.activities.filter(
+                        (a) =>
+                          a.category_id === c.id &&
+                          (shownActivities(data).includes(a) ||
+                            a.id === task?.activity_id),
+                      );
+                      return (
+                        list.length > 0 && (
+                          <optgroup key={c.id} label={c.name}>
+                            {list.map((a) => (
+                              <option key={a.id} value={"activity:" + a.id}>
+                                {a.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )
+                      );
+                    })}
                   </select>
                 </label>
                 <label>

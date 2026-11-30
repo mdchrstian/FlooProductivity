@@ -14,7 +14,7 @@ import {
   categorySchema,
   activitySchema,
 } from "../src/lib/validation";
-import { localDeadline, dayKey, taskGroups } from "../src/lib/time";
+import { localDeadline, dayKey, taskGroups, pastPeriod } from "../src/lib/time";
 import { eventTemplates } from "../src/lib/templates";
 import type { Task } from "../src/lib/types";
 const task: Task = {
@@ -313,4 +313,11 @@ test("Category needs a name; Activity period cannot end before it starts", () =>
     activitySchema.safeParse({ ...base, status: "deleted" }).success,
     false,
   );
+});
+test("Activity is past its period only while active and after its end date", () => {
+  const a = { status: "active", end_date: "2026-11-29" };
+  assert.equal(pastPeriod(a, "2026-11-30"), true);
+  assert.equal(pastPeriod(a, "2026-11-29"), false);
+  assert.equal(pastPeriod({ ...a, status: "completed" }, "2026-12-30"), false);
+  assert.equal(pastPeriod({ ...a, end_date: null }, "2026-12-30"), false);
 });

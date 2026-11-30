@@ -109,6 +109,11 @@ export const statuses: Record<Status, string> = {
   in_progress: "Sedang dikerjakan",
   done: "Selesai",
 };
+export const activityStatuses: Record<ActivityStatus, string> = {
+  active: "Aktif",
+  completed: "Selesai",
+  archived: "Arsip",
+};
 export const priorities: Record<Priority, string> = {
   low: "Rendah",
   medium: "Sedang",
