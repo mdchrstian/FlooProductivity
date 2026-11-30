@@ -16,6 +16,7 @@ import {
   partSchema,
 } from "./validation";
 import { eventTemplates } from "./templates";
+import { categoryPlugins, type PluginKey } from "./plugins";
 import { curriculum } from "./udayana";
 import { z } from "zod";
 export async function mutate(req: NextRequest, resource: string, id?: string) {
@@ -164,8 +165,34 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
       if (created.error) throw created.error;
       return NextResponse.json(created.data, { status: 201 });
     }
+    if (resource === "activities" && req.method === "POST") {
+      const a = parsed.data as z.infer<typeof activitySchema>;
+      const category = await db
+        .from("categories")
+        .select("plugin")
+        .eq("id", a.category_id)
+        .maybeSingle();
+      if (category.error) throw category.error;
+      if (!category.data)
+        return NextResponse.json(
+          { error: "Kategori tidak ditemukan." },
+          { status: 404 },
+        );
+      const plugin = categoryPlugins[category.data.plugin as PluginKey];
+      const created = await db.rpc("create_activity", {
+        p_category: a.category_id,
+        p_name: a.name,
+        p_start: a.start_date,
+        p_end: a.end_date,
+        p_parts: plugin ? [...plugin.parts] : [],
+      });
+      if (created.error) throw created.error;
+      return NextResponse.json(created.data, { status: 201 });
+    }
     const values: Record<string, unknown> = { ...parsed.data };
     delete values.template; // only used when an event is created
+    if (resource === "categories" && req.method === "PATCH")
+      delete values.plugin; // set once at install
     if (resource === "activity_parts" && req.method === "PATCH")
       delete values.activity_id; // not updatable
     if (resource === "checklist_items" && req.method === "PATCH") {

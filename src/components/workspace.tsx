@@ -20,6 +20,7 @@ import {
   partSchema,
 } from "@/lib/validation";
 import { eventTemplates } from "@/lib/templates";
+import { categoryPlugins, pluginKeys, type PluginKey } from "@/lib/plugins";
 import { activityModels, customActivity, type PartModel } from "@/lib/activity";
 import {
   committeeLogo,
@@ -297,15 +298,18 @@ export default function WorkspaceShell({
           return { ...current, categories };
         }
         if (resource === "activities") {
+          // POST returns { activity, parts }; PATCH returns the activity row.
           const activities = remove
             ? current.activities.filter((a) => a.id !== id)
             : id
               ? current.activities.map((a) => (a.id === id ? value : a))
-              : [...current.activities, value];
+              : [...current.activities, value.activity];
           // Mirrors ON DELETE CASCADE for parts.
           const parts = remove
             ? current.parts.filter((p) => p.activity_id !== id)
-            : current.parts;
+            : id
+              ? current.parts
+              : [...current.parts, ...value.parts];
           return { ...current, activities, parts };
         }
         if (resource === "activity_parts") {
@@ -1601,6 +1605,51 @@ function ActivityPanel() {
           {error}
         </p>
       )}
+      {(() => {
+        // A plugin is offered until a category with its key or name exists.
+        const taken = new Set(
+          data.categories.flatMap((c) => [c.plugin, c.name.toLowerCase()]),
+        );
+        const offered = pluginKeys.filter(
+          (k) =>
+            !taken.has(k) && !taken.has(categoryPlugins[k].name.toLowerCase()),
+        );
+        return (
+          offered.length > 0 && (
+            <div className="plugin-catalog" aria-label="Katalog plugin">
+              <small>Pasang dari katalog:</small>
+              {offered.map((k: PluginKey) => (
+                <button
+                  key={k}
+                  className="plugin-chip"
+                  disabled={busy}
+                  title={
+                    categoryPlugins[k].description +
+                    ". Bagian awal: " +
+                    categoryPlugins[k].parts.join(", ")
+                  }
+                  aria-label={"Pasang plugin " + categoryPlugins[k].name}
+                  onClick={() =>
+                    run(
+                      save(
+                        "categories",
+                        categorySchema.parse({
+                          name: categoryPlugins[k].name,
+                          plugin: k,
+                          position: data.categories.length,
+                        }),
+                      ),
+                    )
+                  }
+                >
+                  <Icon name="plus" />
+                  {categoryPlugins[k].name}
+                </button>
+              ))}
+            </div>
+          )
+        );
+      })()}
       <div className="panel activity-category">
         {builtIn.map((b) => (
           <div
@@ -1691,6 +1740,7 @@ function ActivityPanel() {
           >
             <div className="panel-heading">
               <h3>{c.name}</h3>
+              {c.plugin && <small>Plugin</small>}
               <span>{items.length}</span>
               <button
                 className="text-button"
@@ -1819,7 +1869,13 @@ function ActivityPanel() {
               >
                 <input
                   name="name"
-                  placeholder={"Tambah ke " + c.name}
+                  placeholder={
+                    "Tambah ke " +
+                    c.name +
+                    (c.plugin && c.plugin in categoryPlugins
+                      ? ` (otomatis berisi ${categoryPlugins[c.plugin as PluginKey].parts.length} bagian)`
+                      : "")
+                  }
                   aria-label={"Nama activity di " + c.name}
                   required
                   maxLength={200}

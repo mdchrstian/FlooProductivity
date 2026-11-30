@@ -3483,3 +3483,33 @@ dialog::backdrop {
   font-size: 13px;
   margin: 0 0 16px;
 }
+.plugin-catalog {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -10px 0 18px;
+}
+.plugin-catalog small {
+  color: var(--muted);
+}
+.plugin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  background: white;
+  color: var(--blue);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.plugin-chip:hover {
+  border-color: var(--blue);
+}
+.plugin-chip svg {
+  width: 14px;
+  height: 14px;
+}

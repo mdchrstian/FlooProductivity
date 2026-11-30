@@ -36,6 +36,7 @@ export type ChecklistItem = {
 export type Category = {
   id: string;
   name: string;
+  plugin: string | null;
   is_hidden: boolean;
   position: number;
 };

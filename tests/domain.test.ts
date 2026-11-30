@@ -16,6 +16,7 @@ import {
 } from "../src/lib/validation";
 import { localDeadline, dayKey, taskGroups } from "../src/lib/time";
 import { eventTemplates } from "../src/lib/templates";
+import { categoryPlugins, pluginKeys } from "../src/lib/plugins";
 import type { Task } from "../src/lib/types";
 import {
   CourseActivity,
@@ -401,4 +402,23 @@ test("A Task part is only allowed on an Activity Task", () => {
     }).success,
     true,
   );
+});
+test("Categories accept only known plugins; every plugin has starter parts", () => {
+  assert.equal(
+    categorySchema.parse({ name: "Proyek", plugin: "proyek" }).plugin,
+    "proyek",
+  );
+  assert.equal(categorySchema.parse({ name: "Hobi" }).plugin, null);
+  assert.equal(
+    categorySchema.safeParse({ name: "X", plugin: "hack" }).success,
+    false,
+  );
+  for (const k of pluginKeys) {
+    const p = categoryPlugins[k];
+    assert.ok(p.parts.length > 0 && p.parts.length <= 20, k);
+    assert.ok(
+      p.parts.every((x) => x.length <= 120),
+      k,
+    );
+  }
 });

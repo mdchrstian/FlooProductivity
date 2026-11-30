@@ -45,7 +45,7 @@ export async function GET() {
       .single(),
     db
       .from("categories")
-      .select("id,name,is_hidden,position")
+      .select("id,name,plugin,is_hidden,position")
       .order("position")
       .order("created_at"),
     db

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IANAZone } from "luxon";
 import { templateKeys } from "./templates";
+import { pluginKeys } from "./plugins";
 export const timezoneSchema = z
   .string()
   .refine((v) => IANAZone.isValidZone(v), "Zona waktu tidak valid.");
@@ -75,6 +76,7 @@ export const dailySchema = z
 export const categorySchema = z
   .object({
     name: z.string().trim().min(1, "Nama kategori wajib diisi.").max(60),
+    plugin: z.enum(pluginKeys).nullable().default(null),
     is_hidden: z.boolean().default(false),
     position: z.number().int().min(0).max(1000).default(0),
   })
