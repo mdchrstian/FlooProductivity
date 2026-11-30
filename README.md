@@ -19,15 +19,15 @@ Mahasiswa biasanya membagi urusan ke banyak tempat: tugas di chat, jadwal di kal
 
 | Dashboard | Mata Kuliah dan Tugas |
 | --- | --- |
-| ![Dashboard FLOO](public/landing/dashboard.jpg) | ![Mata kuliah FLOO](public/landing/mata-kuliah.jpg) |
+| ![Dashboard FLOO](public/landing/dashboard-v2.jpg) | ![Mata kuliah FLOO](public/landing/mata-kuliah-v2.jpg) |
 
 | Kalender | Kepanitiaan |
 | --- | --- |
-| ![Kalender FLOO](public/landing/kalender.jpg) | ![Kepanitiaan FLOO](public/landing/kepanitiaan.jpg) |
+| ![Kalender FLOO](public/landing/kalender-v2.jpg) | ![Kepanitiaan FLOO](public/landing/kepanitiaan-v2.jpg) |
 
 | Pomodoro |
 | --- |
-| ![Pomodoro FLOO](public/landing/fokus.jpg) |
+| ![Pomodoro FLOO](public/landing/fokus-v2.jpg) |
 
 ## Fitur untuk Pengguna
 

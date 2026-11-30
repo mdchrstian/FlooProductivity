@@ -14,28 +14,28 @@ const features: {
     icon: "academic",
     title: "Mata kuliah, tugas, dan jadwal kelas",
     text: "Catat SKS, dosen, dan jadwal mingguan tiap mata kuliah. Tugasnya berpindah di papan Kanban dari rencana sampai selesai.",
-    image: "/landing/mata-kuliah.jpg",
+    image: "/landing/mata-kuliah-v2.jpg",
     alt: "Halaman Mata kuliah FLOO dengan papan Kanban tugas",
   },
   {
     icon: "calendar",
     title: "Semua deadline dalam satu kalender",
     text: "Dashboard menampilkan agenda minggu ini dan progres tugasmu. Tugas kecil sehari-hari masuk ke tab Harian.",
-    image: "/landing/kalender.jpg",
+    image: "/landing/kalender-v2.jpg",
     alt: "Kalender FLOO dengan deadline tugas dan Event",
   },
   {
     icon: "committee",
     title: "Kepanitiaan tanpa grup chat berantakan",
     text: "Buat Event, isi checklist dari template, dan kerjakan tugas panitia berdampingan dengan tugas kuliah.",
-    image: "/landing/kepanitiaan.jpg",
+    image: "/landing/kepanitiaan-v2.jpg",
     alt: "Halaman Kepanitiaan FLOO dengan checklist Event",
   },
   {
     icon: "focus",
     title: "Fokus, catatan, dan pencarian cepat",
     text: "Pomodoro dengan riwayat, catatan per mata kuliah, dan pencarian cepat dengan Cmd/Ctrl+K.",
-    image: "/landing/fokus.jpg",
+    image: "/landing/fokus-v2.jpg",
     alt: "Halaman Fokus FLOO dengan timer Pomodoro",
   },
 ];
@@ -96,7 +96,7 @@ export default function Landing() {
           </div>
           <Image
             className="landing-shot"
-            src="/landing/dashboard.jpg"
+            src="/landing/dashboard-v2.jpg"
             alt="Dashboard FLOO dengan agenda minggu ini dan progres tugas"
             width={800}
             height={502}
