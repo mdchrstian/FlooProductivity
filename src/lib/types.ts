@@ -11,6 +11,7 @@ export type Task = {
   id: string;
   course_id: string | null;
   event_id: string | null;
+  activity_id: string | null;
   title: string;
   description: string;
   deadline_at: string;

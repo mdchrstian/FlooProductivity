@@ -21,6 +21,7 @@ const task: Task = {
   id: "x",
   course_id: "7a6c61e0-9d80-41e3-bddc-6877f40d2207",
   event_id: null,
+  activity_id: null,
   title: "Makalah",
   description: "",
   deadline_at: "2026-12-31T16:00:00Z",
@@ -174,7 +175,7 @@ test("Schedule slot needs a valid weekday, HH:MM times and end after start", () 
   ])
     assert.equal(scheduleSchema.safeParse({ ...ok, ...bad }).success, false);
 });
-test("Task belongs to exactly one Course or Event", () => {
+test("Task belongs to exactly one Course, Event or Activity", () => {
   const { id, ...payload } = task;
   const eventId = "0f1d5b6a-5c4e-4b1b-9d0a-2f6c1f6f7a11";
   assert.equal(taskSchema.safeParse(payload).success, true);
@@ -189,6 +190,15 @@ test("Task belongs to exactly one Course or Event", () => {
   );
   assert.equal(
     taskSchema.safeParse({ ...payload, course_id: null }).success,
+    false,
+  );
+  assert.equal(
+    taskSchema.safeParse({ ...payload, course_id: null, activity_id: eventId })
+      .success,
+    true,
+  );
+  assert.equal(
+    taskSchema.safeParse({ ...payload, activity_id: eventId }).success,
     false,
   );
 });

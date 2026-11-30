@@ -43,7 +43,13 @@ import {
 
 type Editor =
   | { kind: "course"; value?: Course }
-  | { kind: "task"; value?: Task; courseId?: string; eventId?: string }
+  | {
+      kind: "task";
+      value?: Task;
+      courseId?: string;
+      eventId?: string;
+      activityId?: string;
+    }
   | { kind: "event"; value?: CommitteeEvent }
   | { kind: "note"; value?: Note; courseId?: string }
   | { kind: "schedule"; value?: ScheduleItem; courseId?: string }
@@ -679,28 +685,41 @@ function TaskRows({
     </Empty>
   );
 }
-// A Task belongs to exactly one Course or Event; name + source label for display.
+// A Task belongs to exactly one Course, Event or Activity; name + source label for display.
 function taskContext(data: Workspace, t: Task) {
-  const event = t.event_id && data.events.find((e) => e.id === t.event_id);
-  return event
-    ? { name: event.name, committee: true }
-    : {
-        name: data.courses.find((c) => c.id === t.course_id)?.name,
-        committee: false,
-      };
+  const event = t.event_id && data.events.find((e) => e.id === t.event_id),
+    activity =
+      t.activity_id && data.activities.find((a) => a.id === t.activity_id);
+  return activity
+    ? { name: activity.name, committee: false }
+    : event
+      ? { name: event.name, committee: true }
+      : {
+          name: data.courses.find((c) => c.id === t.course_id)?.name,
+          committee: false,
+        };
 }
-// Hiding a module hides its Tasks everywhere without deleting them.
+// Hiding a module or category hides its Tasks everywhere without deleting them.
 function visibleTasks(data: Workspace) {
+  const shown = new Set(shownActivities(data).map((a) => a.id));
   return data.tasks.filter((t) =>
-    t.event_id
-      ? data.settings.committee_module_enabled
-      : data.settings.academic_module_enabled,
+    t.activity_id
+      ? shown.has(t.activity_id)
+      : t.event_id
+        ? data.settings.committee_module_enabled
+        : data.settings.academic_module_enabled,
+  );
+}
+function shownActivities(data: Workspace) {
+  return data.activities.filter(
+    (a) => !data.categories.find((c) => c.id === a.category_id)?.is_hidden,
   );
 }
 function taskPayload(t: Task) {
   return {
     course_id: t.course_id,
     event_id: t.event_id,
+    activity_id: t.activity_id,
     title: t.title,
     description: t.description,
     deadline_at: t.deadline_at,
@@ -861,7 +880,8 @@ function Dashboard() {
     committee = data.settings.committee_module_enabled,
     hasContent =
       (academic && data.courses.length > 0) ||
-      (committee && data.events.length > 0);
+      (committee && data.events.length > 0) ||
+      shownActivities(data).length > 0;
   const groups = taskGroups(mine, data.settings.timezone, now),
     done = mine.filter((t) => t.status === "done"),
     total = mine.length;
@@ -1240,7 +1260,7 @@ function Dashboard() {
 
 // Increment 1: user-defined categories, each holding Activities (a committee, a project, ...).
 function ActivityPanel() {
-  const { data, save, busy, notice } = useWorkspace(),
+  const { data, save, busy, notice, edit } = useWorkspace(),
     [error, setError] = useState(""),
     [showHidden, setShowHidden] = useState(false);
   const hiddenCount = data.categories.filter((c) => c.is_hidden).length,
@@ -1273,6 +1293,32 @@ function ActivityPanel() {
         "categories",
         { name: c.name, is_hidden: !c.is_hidden, position: c.position },
         c.id,
+      ),
+    );
+  // Built-in categories are the existing modules; hiding one flips its module setting.
+  const builtIn = [
+    {
+      key: "academic_module_enabled",
+      name: "Mata Kuliah",
+      href: "/academic",
+      count: data.courses.length,
+    },
+    {
+      key: "committee_module_enabled",
+      name: "Kepanitiaan",
+      href: "/committee",
+      count: data.events.length,
+    },
+  ] as const;
+  const toggleModule = (key: (typeof builtIn)[number]["key"]) =>
+    run(
+      save(
+        "settings",
+        settingsSchema.parse({
+          name: data.profile.name,
+          ...data.settings,
+          [key]: !data.settings[key],
+        }),
       ),
     );
   const period = (a: Activity) =>
@@ -1327,6 +1373,29 @@ function ActivityPanel() {
           {error}
         </p>
       )}
+      <div className="panel activity-category">
+        {builtIn.map((b) => (
+          <div
+            className={
+              "panel-heading" + (data.settings[b.key] ? "" : " is-hidden")
+            }
+            key={b.key}
+          >
+            <h3>
+              <Link href={b.href}>{b.name}</Link>
+            </h3>
+            <span>{b.count}</span>
+            <small>Bawaan</small>
+            <button
+              className="text-button"
+              disabled={busy}
+              onClick={() => toggleModule(b.key)}
+            >
+              {data.settings[b.key] ? "Sembunyikan" : "Tampilkan"}
+            </button>
+          </div>
+        ))}
+      </div>
       {!data.categories.length && (
         <p className="course-mini-empty">
           Buat kategori untuk kegiatan di luar tugas biasa, lalu isi dengan
@@ -1377,6 +1446,22 @@ function ActivityPanel() {
                         {period(a)}
                       </span>
                     )}
+                    <span className="task-due">
+                      {
+                        data.tasks.filter(
+                          (t) => t.activity_id === a.id && t.status !== "done",
+                        ).length
+                      }{" "}
+                      tugas aktif
+                    </span>
+                    <button
+                      className="text-button"
+                      disabled={busy || c.is_hidden}
+                      aria-label={"Tambah tugas ke " + a.name}
+                      onClick={() => edit({ kind: "task", activityId: a.id })}
+                    >
+                      + Tugas
+                    </button>
                     <button
                       className="text-button"
                       disabled={busy}
@@ -2834,23 +2919,29 @@ function EditorDialog({
     committeeEvent = editor.kind === "event" ? editor.value : undefined,
     academicOn = data.settings.academic_module_enabled,
     committeeOn = data.settings.committee_module_enabled,
-    // Task context is "course:<id>" or "event:<id>": exactly one parent.
+    // Task context is "course:<id>", "event:<id>" or "activity:<id>": exactly one parent.
     ctxDefault =
       editor.kind !== "task"
         ? ""
         : task
-          ? task.event_id
-            ? "event:" + task.event_id
-            : "course:" + task.course_id
-          : editor.eventId
-            ? "event:" + editor.eventId
-            : editor.courseId
-              ? "course:" + editor.courseId
-              : academicOn && data.courses[0]
-                ? "course:" + data.courses[0].id
-                : committeeOn && data.events[0]
-                  ? "event:" + data.events[0].id
-                  : "",
+          ? task.activity_id
+            ? "activity:" + task.activity_id
+            : task.event_id
+              ? "event:" + task.event_id
+              : "course:" + task.course_id
+          : editor.activityId
+            ? "activity:" + editor.activityId
+            : editor.eventId
+              ? "event:" + editor.eventId
+              : editor.courseId
+                ? "course:" + editor.courseId
+                : academicOn && data.courses[0]
+                  ? "course:" + data.courses[0].id
+                  : committeeOn && data.events[0]
+                    ? "event:" + data.events[0].id
+                    : shownActivities(data)[0]
+                      ? "activity:" + shownActivities(data)[0].id
+                      : "",
     noun = {
       course: "mata kuliah",
       task: "tugas",
@@ -2917,6 +3008,9 @@ function EditorDialog({
               : null,
             event_id: String(f.get("context")).startsWith("event:")
               ? String(f.get("context")).slice(6)
+              : null,
+            activity_id: String(f.get("context")).startsWith("activity:")
+              ? String(f.get("context")).slice(9)
               : null,
             description: String(f.get("description")),
             deadline_at: localDeadline(
@@ -3255,6 +3349,24 @@ function EditorDialog({
                         ))}
                       </optgroup>
                     )}
+                    {data.categories
+                      .filter((c) => !c.is_hidden)
+                      .map((c) => {
+                        const list = data.activities.filter(
+                          (a) => a.category_id === c.id,
+                        );
+                        return (
+                          list.length > 0 && (
+                            <optgroup key={c.id} label={c.name}>
+                              {list.map((a) => (
+                                <option key={a.id} value={"activity:" + a.id}>
+                                  {a.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )
+                        );
+                      })}
                   </select>
                 </label>
                 <label>

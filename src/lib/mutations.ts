@@ -219,6 +219,14 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
         },
         { status: 409 },
       );
+    if (code === "23503" && resource === "activities")
+      return NextResponse.json(
+        {
+          error:
+            "Activity masih memiliki tugas. Hapus atau pindahkan tugas terlebih dahulu.",
+        },
+        { status: 409 },
+      );
     if (code === "23505" && resource === "categories")
       return NextResponse.json(
         { error: "Kategori dengan nama itu sudah ada." },

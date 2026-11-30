@@ -18,6 +18,7 @@ export const taskSchema = z
   .object({
     course_id: z.uuid("Pilih mata kuliah.").nullable().default(null),
     event_id: z.uuid("Pilih Event.").nullable().default(null),
+    activity_id: z.uuid("Pilih activity.").nullable().default(null),
     title: z.string().trim().min(1, "Judul tugas wajib diisi.").max(200),
     description: z.string().trim().max(5000).default(""),
     deadline_at: z.iso.datetime({ offset: true }),
@@ -25,10 +26,15 @@ export const taskSchema = z
     priority: z.enum(["low", "medium", "high"]).default("medium"),
   })
   .strict()
-  .refine((v) => (v.course_id === null) !== (v.event_id === null), {
-    message: "Pilih tepat satu mata kuliah atau Event.",
-    path: ["course_id"],
-  });
+  .refine(
+    (v) =>
+      [v.course_id, v.event_id, v.activity_id].filter((x) => x !== null)
+        .length === 1,
+    {
+      message: "Pilih tepat satu mata kuliah, Event, atau activity.",
+      path: ["course_id"],
+    },
+  );
 export const eventSchema = z
   .object({
     name: z.string().trim().min(1, "Nama Event wajib diisi.").max(200),

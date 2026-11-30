@@ -3379,3 +3379,12 @@ dialog::backdrop {
 .activity-add {
   margin: 12px 22px 18px;
 }
+.activity-category .panel-heading + .panel-heading {
+  border-top: 1px solid var(--line);
+}
+.activity-category .panel-heading small {
+  color: var(--muted);
+}
+.activity-category .panel-heading.is-hidden {
+  opacity: 0.6;
+}
