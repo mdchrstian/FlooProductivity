@@ -11,6 +11,8 @@ import {
   checklistSchema,
   settingsSchema,
   curriculumSchema,
+  categorySchema,
+  activitySchema,
 } from "./validation";
 import { eventTemplates } from "./templates";
 import { curriculum } from "./udayana";
@@ -27,6 +29,8 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
       "events",
       "checklist_items",
       "settings",
+      "categories",
+      "activities",
     ].includes(resource)
   )
     return NextResponse.json({ error: "Tidak ditemukan." }, { status: 404 });
@@ -132,7 +136,11 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
                   ? eventSchema
                   : resource === "checklist_items"
                     ? checklistSchema
-                    : taskSchema;
+                    : resource === "categories"
+                      ? categorySchema
+                      : resource === "activities"
+                        ? activitySchema
+                        : taskSchema;
     const parsed = schema.safeParse(await req.json());
     if (!parsed.success)
       return NextResponse.json(
@@ -201,6 +209,19 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
           error:
             "Mata kuliah masih memiliki tugas. Hapus atau pindahkan tugas terlebih dahulu.",
         },
+        { status: 409 },
+      );
+    if (code === "23503" && resource === "categories")
+      return NextResponse.json(
+        {
+          error:
+            "Kategori masih memiliki activity. Hapus activity terlebih dahulu.",
+        },
+        { status: 409 },
+      );
+    if (code === "23505" && resource === "categories")
+      return NextResponse.json(
+        { error: "Kategori dengan nama itu sudah ada." },
         { status: 409 },
       );
     if (err instanceof SyntaxError)

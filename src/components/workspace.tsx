@@ -15,6 +15,8 @@ import {
   checklistSchema,
   dailySchema,
   settingsSchema,
+  categorySchema,
+  activitySchema,
 } from "@/lib/validation";
 import { eventTemplates } from "@/lib/templates";
 import {
@@ -33,6 +35,8 @@ import {
   type Note,
   type CommitteeEvent,
   type ScheduleItem,
+  type Category,
+  type Activity,
   weekdays,
   type Workspace,
 } from "@/lib/types";
@@ -272,6 +276,22 @@ export default function WorkspaceShell({
               ? current.daily.map((d) => (d.id === id ? value : d))
               : [...current.daily, value];
           return { ...current, daily };
+        }
+        if (resource === "categories") {
+          const categories = remove
+            ? current.categories.filter((c) => c.id !== id)
+            : id
+              ? current.categories.map((c) => (c.id === id ? value : c))
+              : [...current.categories, value];
+          return { ...current, categories };
+        }
+        if (resource === "activities") {
+          const activities = remove
+            ? current.activities.filter((a) => a.id !== id)
+            : id
+              ? current.activities.map((a) => (a.id === id ? value : a))
+              : [...current.activities, value];
+          return { ...current, activities };
         }
         if (resource === "notes") {
           const notes = remove
@@ -1213,7 +1233,207 @@ function Dashboard() {
           </div>
         </>
       )}
+      <ActivityPanel />
     </>
+  );
+}
+
+// Increment 1: user-defined categories, each holding Activities (a committee, a project, ...).
+function ActivityPanel() {
+  const { data, save, busy, notice } = useWorkspace(),
+    [error, setError] = useState(""),
+    [showHidden, setShowHidden] = useState(false);
+  const hiddenCount = data.categories.filter((c) => c.is_hidden).length,
+    shown = data.categories.filter((c) => showHidden || !c.is_hidden);
+  async function run(p: Promise<void>) {
+    try {
+      await p;
+    } catch (e) {
+      notice((e as Error).message);
+    }
+  }
+  async function submit(
+    e: React.FormEvent<HTMLFormElement>,
+    send: (f: FormData) => Promise<void>,
+  ) {
+    e.preventDefault();
+    if (busy) return;
+    setError("");
+    const form = e.currentTarget;
+    try {
+      await send(new FormData(form));
+      form.reset();
+    } catch (err) {
+      setError(validationMessage(err));
+    }
+  }
+  const toggle = (c: Category) =>
+    run(
+      save(
+        "categories",
+        { name: c.name, is_hidden: !c.is_hidden, position: c.position },
+        c.id,
+      ),
+    );
+  const period = (a: Activity) =>
+    [a.start_date, a.end_date]
+      .map((d) =>
+        d ? DateTime.fromISO(d).setLocale("id").toFormat("d LLL yyyy") : "…",
+      )
+      .join(" – ");
+  return (
+    <section className="activity-panel">
+      <div className="section-heading">
+        <h2>Activity</h2>
+        {hiddenCount > 0 && (
+          <button
+            className="text-button"
+            onClick={() => setShowHidden(!showHidden)}
+          >
+            {showHidden ? "Sembunyikan" : "Tampilkan"} {hiddenCount} kategori
+            tersembunyi
+          </button>
+        )}
+      </div>
+      <form
+        method="post"
+        className="daily-add"
+        onSubmit={(e) =>
+          submit(e, (f) =>
+            save(
+              "categories",
+              categorySchema.parse({
+                name: String(f.get("name")),
+                position: data.categories.length,
+              }),
+            ),
+          )
+        }
+      >
+        <input
+          name="name"
+          placeholder="Kategori baru, misalnya Proyek atau Organisasi"
+          aria-label="Nama kategori"
+          required
+          maxLength={60}
+        />
+        <button className="primary" disabled={busy}>
+          <Icon name="plus" />
+          Kategori
+        </button>
+      </form>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {!data.categories.length && (
+        <p className="course-mini-empty">
+          Buat kategori untuk kegiatan di luar tugas biasa, lalu isi dengan
+          activity.
+        </p>
+      )}
+      {shown.map((c) => {
+        const items = data.activities.filter((a) => a.category_id === c.id);
+        return (
+          <div
+            className={
+              "panel activity-category" + (c.is_hidden ? " is-hidden" : "")
+            }
+            key={c.id}
+          >
+            <div className="panel-heading">
+              <h3>{c.name}</h3>
+              <span>{items.length}</span>
+              <button
+                className="text-button"
+                disabled={busy}
+                onClick={() => toggle(c)}
+              >
+                {c.is_hidden ? "Tampilkan" : "Sembunyikan"}
+              </button>
+              <button
+                className="text-button"
+                disabled={busy}
+                aria-label={"Hapus kategori " + c.name}
+                onClick={() =>
+                  confirm(`Hapus kategori "${c.name}"?`) &&
+                  run(save("categories", undefined, c.id, true))
+                }
+              >
+                Hapus
+              </button>
+            </div>
+            {items.length > 0 && (
+              <div className="task-list">
+                {items.map((a) => (
+                  <div className="task-row daily-row" key={a.id}>
+                    <div className="task-content">
+                      <strong>{a.name}</strong>
+                    </div>
+                    {(a.start_date || a.end_date) && (
+                      <span className="task-due">
+                        <Icon name="calendar" />
+                        {period(a)}
+                      </span>
+                    )}
+                    <button
+                      className="text-button"
+                      disabled={busy}
+                      aria-label={"Hapus " + a.name}
+                      onClick={() =>
+                        confirm(`Hapus activity "${a.name}"?`) &&
+                        run(save("activities", undefined, a.id, true))
+                      }
+                    >
+                      Hapus
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <form
+              method="post"
+              className="daily-add activity-add"
+              onSubmit={(e) =>
+                submit(e, (f) =>
+                  save(
+                    "activities",
+                    activitySchema.parse({
+                      category_id: c.id,
+                      name: String(f.get("name")),
+                      start_date: String(f.get("start")) || null,
+                      end_date: String(f.get("end")) || null,
+                    }),
+                  ),
+                )
+              }
+            >
+              <input
+                name="name"
+                placeholder={"Tambah ke " + c.name}
+                aria-label={"Nama activity di " + c.name}
+                required
+                maxLength={200}
+              />
+              <input
+                name="start"
+                type="date"
+                aria-label="Tanggal mulai (opsional)"
+              />
+              <input
+                name="end"
+                type="date"
+                aria-label="Tanggal selesai (opsional)"
+              />
+              <button className="primary" disabled={busy}>
+                Tambah
+              </button>
+            </form>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 function AcademicView() {

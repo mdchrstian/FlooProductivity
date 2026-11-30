@@ -11,6 +11,8 @@ import {
   checklistSchema,
   settingsSchema,
   registrationSchema,
+  categorySchema,
+  activitySchema,
 } from "../src/lib/validation";
 import { localDeadline, dayKey, taskGroups } from "../src/lib/time";
 import { eventTemplates } from "../src/lib/templates";
@@ -279,4 +281,26 @@ test("daily task needs a title and a valid optional date", () => {
   );
   assert.ok(!dailySchema.safeParse({ title: "  " }).success);
   assert.ok(!dailySchema.safeParse({ title: "A", due_date: "besok" }).success);
+});
+
+test("Category needs a name; Activity period cannot end before it starts", () => {
+  assert.equal(categorySchema.safeParse({ name: "  " }).success, false);
+  assert.equal(categorySchema.parse({ name: "Proyek" }).is_hidden, false);
+  const base = {
+    category_id: "7a6c61e0-9d80-41e3-bddc-6877f40d2207",
+    name: "Panitia Dies Natalis",
+  };
+  assert.equal(activitySchema.parse(base).status, "active");
+  assert.equal(
+    activitySchema.safeParse({
+      ...base,
+      start_date: "2026-12-10",
+      end_date: "2026-12-01",
+    }).success,
+    false,
+  );
+  assert.equal(
+    activitySchema.safeParse({ ...base, status: "deleted" }).success,
+    false,
+  );
 });

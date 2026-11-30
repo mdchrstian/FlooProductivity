@@ -3356,3 +3356,26 @@ dialog::backdrop {
     padding: 48px;
   }
 }
+.activity-panel {
+  margin-top: 28px;
+}
+.daily-add input[name="name"] {
+  flex: 1;
+  min-width: 0;
+}
+.activity-category {
+  margin-bottom: 16px;
+}
+.activity-category .panel-heading {
+  gap: 10px;
+}
+.activity-category .panel-heading h3 {
+  margin: 0;
+  margin-right: auto;
+}
+.activity-category.is-hidden {
+  opacity: 0.6;
+}
+.activity-add {
+  margin: 12px 22px 18px;
+}

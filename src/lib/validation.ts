@@ -52,6 +52,33 @@ export const dailySchema = z
     is_done: z.boolean().default(false),
   })
   .strict();
+export const categorySchema = z
+  .object({
+    name: z.string().trim().min(1, "Nama kategori wajib diisi.").max(60),
+    is_hidden: z.boolean().default(false),
+    position: z.number().int().min(0).max(1000).default(0),
+  })
+  .strict();
+export const activitySchema = z
+  .object({
+    category_id: z.uuid("Pilih kategori."),
+    name: z.string().trim().min(1, "Nama activity wajib diisi.").max(200),
+    status: z.enum(["active", "completed", "archived"]).default("active"),
+    start_date: z.iso
+      .date("Tanggal mulai tidak valid.")
+      .nullable()
+      .default(null),
+    end_date: z.iso
+      .date("Tanggal selesai tidak valid.")
+      .nullable()
+      .default(null),
+    is_hidden: z.boolean().default(false),
+  })
+  .strict()
+  .refine((v) => !v.start_date || !v.end_date || v.end_date >= v.start_date, {
+    message: "Tanggal selesai tidak boleh sebelum tanggal mulai.",
+    path: ["end_date"],
+  });
 export const noteSchema = z
   .object({
     content: z

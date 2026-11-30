@@ -31,6 +31,22 @@ export type ChecklistItem = {
   is_completed: boolean;
   position: number;
 };
+export type Category = {
+  id: string;
+  name: string;
+  is_hidden: boolean;
+  position: number;
+};
+export type ActivityStatus = "active" | "completed" | "archived";
+export type Activity = {
+  id: string;
+  category_id: string;
+  name: string;
+  status: ActivityStatus;
+  start_date: string | null;
+  end_date: string | null;
+  is_hidden: boolean;
+};
 export type DailyTask = {
   id: string;
   title: string;
@@ -84,6 +100,8 @@ export type Workspace = {
   events: CommitteeEvent[];
   checklist: ChecklistItem[];
   settings: Settings;
+  categories: Category[];
+  activities: Activity[];
 };
 export const statuses: Record<Status, string> = {
   todo: "Belum dimulai",
