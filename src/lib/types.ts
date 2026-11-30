@@ -12,6 +12,7 @@ export type Task = {
   course_id: string | null;
   event_id: string | null;
   activity_id: string | null;
+  part_id: string | null;
   title: string;
   description: string;
   deadline_at: string;
@@ -47,6 +48,14 @@ export type Activity = {
   start_date: string | null;
   end_date: string | null;
   is_hidden: boolean;
+};
+export type ActivityPart = {
+  id: string;
+  activity_id: string;
+  name: string;
+  pic: string;
+  is_hidden: boolean;
+  position: number;
 };
 export type DailyTask = {
   id: string;
@@ -103,6 +112,7 @@ export type Workspace = {
   settings: Settings;
   categories: Category[];
   activities: Activity[];
+  parts: ActivityPart[];
 };
 export const statuses: Record<Status, string> = {
   todo: "Belum dimulai",

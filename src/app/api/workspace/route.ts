@@ -52,6 +52,11 @@ export async function GET() {
       .from("activities")
       .select("id,category_id,name,status,start_date,end_date,is_hidden")
       .order("created_at"),
+    db
+      .from("activity_parts")
+      .select("id,activity_id,name,pic,is_hidden,position")
+      .order("position")
+      .order("created_at"),
   ]);
   if (results.some((r) => r.error))
     return NextResponse.json(
@@ -73,6 +78,7 @@ export async function GET() {
       settings: results[9].data,
       categories: results[10].data,
       activities: results[11].data,
+      parts: results[12].data,
     },
     { headers: { "Cache-Control": "private, no-store" } },
   );

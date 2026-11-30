@@ -17,8 +17,10 @@ import {
   settingsSchema,
   categorySchema,
   activitySchema,
+  partSchema,
 } from "@/lib/validation";
 import { eventTemplates } from "@/lib/templates";
+import { progress } from "@/lib/activity";
 import {
   committeeLogo,
   curriculum,
@@ -44,6 +46,7 @@ import {
   type ScheduleItem,
   type Category,
   type Activity,
+  type ActivityPart,
   weekdays,
   type Workspace,
 } from "@/lib/types";
@@ -56,6 +59,7 @@ type Editor =
       courseId?: string;
       eventId?: string;
       activityId?: string;
+      partId?: string;
     }
   | { kind: "event"; value?: CommitteeEvent }
   | { kind: "note"; value?: Note; courseId?: string }
@@ -304,7 +308,25 @@ export default function WorkspaceShell({
             : id
               ? current.activities.map((a) => (a.id === id ? value : a))
               : [...current.activities, value];
-          return { ...current, activities };
+          // Mirrors ON DELETE CASCADE for parts.
+          const parts = remove
+            ? current.parts.filter((p) => p.activity_id !== id)
+            : current.parts;
+          return { ...current, activities, parts };
+        }
+        if (resource === "activity_parts") {
+          const parts = remove
+            ? current.parts.filter((p) => p.id !== id)
+            : id
+              ? current.parts.map((p) => (p.id === id ? value : p))
+              : [...current.parts, value];
+          // Mirrors ON DELETE SET NULL (part_id): the Tasks stay in the Activity.
+          const tasks = remove
+            ? current.tasks.map((t) =>
+                t.part_id === id ? { ...t, part_id: null } : t,
+              )
+            : current.tasks;
+          return { ...current, parts, tasks };
         }
         if (resource === "notes") {
           const notes = remove
@@ -731,6 +753,7 @@ function taskPayload(t: Task) {
     course_id: t.course_id,
     event_id: t.event_id,
     activity_id: t.activity_id,
+    part_id: t.part_id,
     title: t.title,
     description: t.description,
     deadline_at: t.deadline_at,
@@ -1269,6 +1292,191 @@ function Dashboard() {
   );
 }
 
+// Increment 4: breakdown of an Activity into parts with a PIC and a progress report.
+function ActivityDetail({ activity }: { activity: Activity }) {
+  const { data, save, busy, notice, edit } = useWorkspace(),
+    [error, setError] = useState(""),
+    [showHidden, setShowHidden] = useState(false);
+  const parts = data.parts.filter((p) => p.activity_id === activity.id),
+    tasks = data.tasks.filter((t) => t.activity_id === activity.id),
+    loose = tasks.filter((t) => !t.part_id),
+    total = progress(tasks);
+  async function run(p: Promise<void>) {
+    try {
+      await p;
+    } catch (e) {
+      notice((e as Error).message);
+    }
+  }
+  const update = (p: ActivityPart, patch: Partial<ActivityPart>) =>
+    run(
+      save(
+        "activity_parts",
+        partSchema.parse({
+          activity_id: p.activity_id,
+          name: p.name,
+          pic: p.pic,
+          is_hidden: p.is_hidden,
+          position: p.position,
+          ...patch,
+        }),
+        p.id,
+      ),
+    );
+  const bar = (
+    label: string,
+    pic: string,
+    list: typeof tasks,
+    actions?: React.ReactNode,
+    hidden = false,
+  ) => {
+    const p = progress(list);
+    return (
+      <div className={"activity-part" + (hidden ? " is-hidden" : "")}>
+        <div className="activity-part-head">
+          <strong>{label}</strong>
+          {pic && <small>PIC: {pic}</small>}
+          <span>{actions}</span>
+        </div>
+        <div className="course-progress">
+          <span>
+            <i style={{ width: p.percent + "%" }} />
+          </span>
+          <small>
+            {p.done} dari {p.total} tugas selesai · {p.percent}%
+          </small>
+        </div>
+        {list.length > 0 && (
+          <ul className="activity-part-tasks">
+            {list.map((t) => (
+              <li key={t.id} className={t.status === "done" ? "completed" : ""}>
+                {t.title} <small>{statuses[t.status]}</small>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  };
+  return (
+    <div className="activity-detail">
+      <p className="activity-summary">
+        Progres keseluruhan: {total.done}/{total.total} tugas · {total.percent}%
+      </p>
+      {parts
+        .filter((p) => showHidden || !p.is_hidden)
+        .map((p) => (
+          <div key={p.id}>
+            {bar(
+              p.name,
+              p.pic,
+              tasks.filter((t) => t.part_id === p.id),
+              <>
+                <button
+                  className="text-button"
+                  disabled={busy || p.is_hidden}
+                  aria-label={"Tambah tugas ke bagian " + p.name}
+                  onClick={() =>
+                    edit({
+                      kind: "task",
+                      activityId: activity.id,
+                      partId: p.id,
+                    })
+                  }
+                >
+                  + Tugas
+                </button>
+                <button
+                  className="text-button"
+                  disabled={busy}
+                  aria-label={
+                    (p.is_hidden
+                      ? "Tampilkan bagian "
+                      : "Sembunyikan bagian ") + p.name
+                  }
+                  onClick={() => update(p, { is_hidden: !p.is_hidden })}
+                >
+                  {p.is_hidden ? "Tampilkan" : "Sembunyikan"}
+                </button>
+                <button
+                  className="text-button"
+                  disabled={busy}
+                  aria-label={"Hapus bagian " + p.name}
+                  onClick={() =>
+                    confirm(
+                      `Hapus bagian "${p.name}"? Tugasnya tetap ada di activity.`,
+                    ) && run(save("activity_parts", undefined, p.id, true))
+                  }
+                >
+                  Hapus
+                </button>
+              </>,
+              p.is_hidden,
+            )}
+          </div>
+        ))}
+      {loose.length > 0 && bar("Tanpa bagian", "", loose)}
+      {parts.some((p) => p.is_hidden) && (
+        <button
+          className="text-button"
+          onClick={() => setShowHidden(!showHidden)}
+        >
+          {showHidden ? "Sembunyikan" : "Tampilkan"}{" "}
+          {parts.filter((p) => p.is_hidden).length} bagian tersembunyi
+        </button>
+      )}
+      <form
+        method="post"
+        className="daily-add"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (busy) return;
+          setError("");
+          const form = e.currentTarget,
+            f = new FormData(form);
+          try {
+            await save(
+              "activity_parts",
+              partSchema.parse({
+                activity_id: activity.id,
+                name: String(f.get("name")),
+                pic: String(f.get("pic")),
+                position: parts.length,
+              }),
+            );
+            form.reset();
+          } catch (err) {
+            setError(validationMessage(err));
+          }
+        }}
+      >
+        <input
+          name="name"
+          placeholder="Bagian baru, misalnya Divisi Acara"
+          aria-label={"Nama bagian di " + activity.name}
+          required
+          maxLength={120}
+        />
+        <input
+          name="pic"
+          className="activity-pic"
+          placeholder="PIC (opsional)"
+          aria-label="Penanggung jawab"
+          maxLength={100}
+        />
+        <button className="primary" disabled={busy}>
+          Tambah bagian
+        </button>
+      </form>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // Increment 1: user-defined categories, each holding Activities (a committee, a project, ...).
 function ActivityPanel() {
   const { data, save, busy, notice, edit } = useWorkspace(),
@@ -1276,7 +1484,8 @@ function ActivityPanel() {
     [showHidden, setShowHidden] = useState(false),
     [view, setView] = useState<"active" | "completed" | "archived" | "hidden">(
       "active",
-    );
+    ),
+    [open, setOpen] = useState("");
   const hiddenCount = data.categories.filter((c) => c.is_hidden).length,
     shown = data.categories.filter((c) => showHidden || !c.is_hidden),
     today = DateTime.now().setZone(data.settings.timezone).toISODate()!,
@@ -1508,79 +1717,89 @@ function ActivityPanel() {
             {items.length > 0 && (
               <div className="task-list">
                 {items.map((a) => (
-                  <div className="task-row daily-row" key={a.id}>
-                    <div className="task-content">
-                      <strong>{a.name}</strong>
-                      {pastPeriod(a, today) && (
-                        <small className="activity-late">
-                          Lewat periode · tandai Selesai atau Arsip
-                        </small>
+                  <div className="activity-item" key={a.id}>
+                    <div className="task-row daily-row">
+                      <div className="task-content">
+                        <button
+                          className="activity-toggle"
+                          aria-expanded={open === a.id}
+                          onClick={() => setOpen(open === a.id ? "" : a.id)}
+                        >
+                          {a.name}
+                        </button>
+                        {pastPeriod(a, today) && (
+                          <small className="activity-late">
+                            Lewat periode · tandai Selesai atau Arsip
+                          </small>
+                        )}
+                      </div>
+                      {(a.start_date || a.end_date) && (
+                        <span className="task-due">
+                          <Icon name="calendar" />
+                          {period(a)}
+                        </span>
                       )}
-                    </div>
-                    {(a.start_date || a.end_date) && (
                       <span className="task-due">
-                        <Icon name="calendar" />
-                        {period(a)}
+                        {(({ done, total }) => `${done}/${total} selesai`)(
+                          progress(
+                            data.tasks.filter((t) => t.activity_id === a.id),
+                          ),
+                        )}
                       </span>
-                    )}
-                    <span className="task-due">
-                      {
-                        data.tasks.filter(
-                          (t) => t.activity_id === a.id && t.status !== "done",
-                        ).length
-                      }{" "}
-                      tugas aktif
-                    </span>
-                    <label className="sr-only" htmlFor={"activity-" + a.id}>
-                      Status {a.name}
-                    </label>
-                    <select
-                      id={"activity-" + a.id}
-                      value={a.status}
-                      disabled={busy}
-                      onChange={(e) =>
-                        update(a, {
-                          status: e.target.value as Activity["status"],
-                        })
-                      }
-                    >
-                      {Object.entries(activityStatuses).map(([v, label]) => (
-                        <option key={v} value={v}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                    {view === "active" && (
+                      <label className="sr-only" htmlFor={"activity-" + a.id}>
+                        Status {a.name}
+                      </label>
+                      <select
+                        id={"activity-" + a.id}
+                        value={a.status}
+                        disabled={busy}
+                        onChange={(e) =>
+                          update(a, {
+                            status: e.target.value as Activity["status"],
+                          })
+                        }
+                      >
+                        {Object.entries(activityStatuses).map(([v, label]) => (
+                          <option key={v} value={v}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                      {view === "active" && (
+                        <button
+                          className="text-button"
+                          disabled={busy || c.is_hidden}
+                          aria-label={"Tambah tugas ke " + a.name}
+                          onClick={() =>
+                            edit({ kind: "task", activityId: a.id })
+                          }
+                        >
+                          + Tugas
+                        </button>
+                      )}
                       <button
                         className="text-button"
-                        disabled={busy || c.is_hidden}
-                        aria-label={"Tambah tugas ke " + a.name}
-                        onClick={() => edit({ kind: "task", activityId: a.id })}
+                        disabled={busy}
+                        aria-label={
+                          (a.is_hidden ? "Tampilkan " : "Sembunyikan ") + a.name
+                        }
+                        onClick={() => update(a, { is_hidden: !a.is_hidden })}
                       >
-                        + Tugas
+                        {a.is_hidden ? "Tampilkan" : "Sembunyikan"}
                       </button>
-                    )}
-                    <button
-                      className="text-button"
-                      disabled={busy}
-                      aria-label={
-                        (a.is_hidden ? "Tampilkan " : "Sembunyikan ") + a.name
-                      }
-                      onClick={() => update(a, { is_hidden: !a.is_hidden })}
-                    >
-                      {a.is_hidden ? "Tampilkan" : "Sembunyikan"}
-                    </button>
-                    <button
-                      className="text-button"
-                      disabled={busy}
-                      aria-label={"Hapus " + a.name}
-                      onClick={() =>
-                        confirm(`Hapus activity "${a.name}"?`) &&
-                        run(save("activities", undefined, a.id, true))
-                      }
-                    >
-                      Hapus
-                    </button>
+                      <button
+                        className="text-button"
+                        disabled={busy}
+                        aria-label={"Hapus " + a.name}
+                        onClick={() =>
+                          confirm(`Hapus activity "${a.name}"?`) &&
+                          run(save("activities", undefined, a.id, true))
+                        }
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                    {open === a.id && <ActivityDetail activity={a} />}
                   </div>
                 ))}
               </div>
@@ -3052,6 +3271,14 @@ function EditorDialog({
                     : shownActivities(data)[0]
                       ? "activity:" + shownActivities(data)[0].id
                       : "",
+    [ctx, setCtx] = useState(ctxDefault),
+    ctxParts = ctx.startsWith("activity:")
+      ? data.parts.filter(
+          (p) =>
+            p.activity_id === ctx.slice(9) &&
+            (!p.is_hidden || p.id === task?.part_id),
+        )
+      : [],
     noun = {
       course: "mata kuliah",
       task: "tugas",
@@ -3122,6 +3349,7 @@ function EditorDialog({
             activity_id: String(f.get("context")).startsWith("activity:")
               ? String(f.get("context")).slice(9)
               : null,
+            part_id: String(f.get("part") || "") || null,
             description: String(f.get("description")),
             deadline_at: localDeadline(
               String(f.get("deadline")),
@@ -3440,7 +3668,12 @@ function EditorDialog({
                 </label>
                 <label>
                   Mata kuliah atau Event
-                  <select name="context" defaultValue={ctxDefault} required>
+                  <select
+                    name="context"
+                    value={ctx}
+                    onChange={(e) => setCtx(e.target.value)}
+                    required
+                  >
                     {academicOn && data.courses.length > 0 && (
                       <optgroup label="Mata kuliah">
                         {data.courses.map((c) => (
@@ -3480,6 +3713,30 @@ function EditorDialog({
                     })}
                   </select>
                 </label>
+                {ctxParts.length > 0 && (
+                  <label>
+                    Bagian (opsional)
+                    <select
+                      name="part"
+                      key={ctx}
+                      defaultValue={
+                        task?.activity_id === ctx.slice(9)
+                          ? task.part_id || ""
+                          : editor.kind === "task"
+                            ? editor.partId || ""
+                            : ""
+                      }
+                    >
+                      <option value="">Tanpa bagian</option>
+                      {ctxParts.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                          {p.pic ? " · " + p.pic : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label>
                   Deskripsi (opsional)
                   <textarea

@@ -13,6 +13,7 @@ import {
   curriculumSchema,
   categorySchema,
   activitySchema,
+  partSchema,
 } from "./validation";
 import { eventTemplates } from "./templates";
 import { curriculum } from "./udayana";
@@ -31,6 +32,7 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
       "settings",
       "categories",
       "activities",
+      "activity_parts",
     ].includes(resource)
   )
     return NextResponse.json({ error: "Tidak ditemukan." }, { status: 404 });
@@ -140,7 +142,9 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
                       ? categorySchema
                       : resource === "activities"
                         ? activitySchema
-                        : taskSchema;
+                        : resource === "activity_parts"
+                          ? partSchema
+                          : taskSchema;
     const parsed = schema.safeParse(await req.json());
     if (!parsed.success)
       return NextResponse.json(
@@ -162,6 +166,8 @@ export async function mutate(req: NextRequest, resource: string, id?: string) {
     }
     const values: Record<string, unknown> = { ...parsed.data };
     delete values.template; // only used when an event is created
+    if (resource === "activity_parts" && req.method === "PATCH")
+      delete values.activity_id; // not updatable
     if (resource === "checklist_items" && req.method === "PATCH") {
       delete values.event_id; // not updatable
       delete values.position;

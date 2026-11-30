@@ -17,11 +17,13 @@ import {
 import { localDeadline, dayKey, taskGroups, pastPeriod } from "../src/lib/time";
 import { eventTemplates } from "../src/lib/templates";
 import type { Task } from "../src/lib/types";
+import { progress } from "../src/lib/activity";
 const task: Task = {
   id: "x",
   course_id: "7a6c61e0-9d80-41e3-bddc-6877f40d2207",
   event_id: null,
   activity_id: null,
+  part_id: null,
   title: "Makalah",
   description: "",
   deadline_at: "2026-12-31T16:00:00Z",
@@ -320,4 +322,28 @@ test("Activity is past its period only while active and after its end date", () 
   assert.equal(pastPeriod(a, "2026-11-29"), false);
   assert.equal(pastPeriod({ ...a, status: "completed" }, "2026-12-30"), false);
   assert.equal(pastPeriod({ ...a, end_date: null }, "2026-12-30"), false);
+});
+test("Progress is the share of done Tasks, zero when there are none", () => {
+  assert.deepEqual(progress([]), { done: 0, total: 0, percent: 0 });
+  assert.deepEqual(
+    progress([{ status: "done" }, { status: "todo" }, { status: "done" }]),
+    { done: 2, total: 3, percent: 67 },
+  );
+});
+test("A Task part is only allowed on an Activity Task", () => {
+  const { id, ...payload } = task;
+  const partId = "0f1d5b6a-5c4e-4b1b-9d0a-2f6c1f6f7a11";
+  assert.equal(
+    taskSchema.safeParse({ ...payload, part_id: partId }).success,
+    false,
+  );
+  assert.equal(
+    taskSchema.safeParse({
+      ...payload,
+      course_id: null,
+      activity_id: partId,
+      part_id: partId,
+    }).success,
+    true,
+  );
 });
