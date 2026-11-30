@@ -20,7 +20,7 @@ import {
   partSchema,
 } from "@/lib/validation";
 import { eventTemplates } from "@/lib/templates";
-import { progress } from "@/lib/activity";
+import { activityModels, customActivity, type PartModel } from "@/lib/activity";
 import {
   committeeLogo,
   curriculum,
@@ -28,13 +28,7 @@ import {
   isHimaif,
   verifyQuestion,
 } from "@/lib/udayana";
-import {
-  localDeadline,
-  formatDeadline,
-  dayKey,
-  taskGroups,
-  pastPeriod,
-} from "@/lib/time";
+import { localDeadline, formatDeadline, dayKey, taskGroups } from "@/lib/time";
 import {
   statuses,
   priorities,
@@ -1299,8 +1293,8 @@ function ActivityDetail({ activity }: { activity: Activity }) {
     [showHidden, setShowHidden] = useState(false);
   const parts = data.parts.filter((p) => p.activity_id === activity.id),
     tasks = data.tasks.filter((t) => t.activity_id === activity.id),
-    loose = tasks.filter((t) => !t.part_id),
-    total = progress(tasks);
+    model = customActivity(data, activity),
+    total = model.progress();
   async function run(p: Promise<void>) {
     try {
       await p;
@@ -1323,19 +1317,14 @@ function ActivityDetail({ activity }: { activity: Activity }) {
         p.id,
       ),
     );
-  const bar = (
-    label: string,
-    pic: string,
-    list: typeof tasks,
-    actions?: React.ReactNode,
-    hidden = false,
-  ) => {
-    const p = progress(list);
+  const bar = (part: PartModel, actions?: React.ReactNode) => {
+    const p = part.progress(),
+      list = tasks.filter((t) => (t.part_id || "") === part.id);
     return (
-      <div className={"activity-part" + (hidden ? " is-hidden" : "")}>
+      <div className={"activity-part" + (part.hidden ? " is-hidden" : "")}>
         <div className="activity-part-head">
-          <strong>{label}</strong>
-          {pic && <small>PIC: {pic}</small>}
+          <strong>{part.name}</strong>
+          {part.pic && <small>PIC: {part.pic}</small>}
           <span>{actions}</span>
         </div>
         <div className="course-progress">
@@ -1368,9 +1357,7 @@ function ActivityDetail({ activity }: { activity: Activity }) {
         .map((p) => (
           <div key={p.id}>
             {bar(
-              p.name,
-              p.pic,
-              tasks.filter((t) => t.part_id === p.id),
+              model.parts.find((m) => m.id === p.id)!,
               <>
                 <button
                   className="text-button"
@@ -1411,11 +1398,10 @@ function ActivityDetail({ activity }: { activity: Activity }) {
                   Hapus
                 </button>
               </>,
-              p.is_hidden,
             )}
           </div>
         ))}
-      {loose.length > 0 && bar("Tanpa bagian", "", loose)}
+      {model.loose.progress().total > 0 && bar(model.loose)}
       {parts.some((p) => p.is_hidden) && (
         <button
           className="text-button"
@@ -1638,6 +1624,17 @@ function ActivityPanel() {
           </div>
         ))}
       </div>
+      {(() => {
+        // Polymorphic: each activity kind decides for itself when it is past its period.
+        const late = activityModels(data).filter((m) => m.isPastPeriod(today));
+        return (
+          late.length > 0 && (
+            <p className="activity-late activity-late-summary" role="status">
+              Lewat periode: {late.map((m) => m.label()).join(", ")}
+            </p>
+          )
+        );
+      })()}
       {data.categories.length > 0 && (
         <div className="tabs" role="group" aria-label="Filter activity">
           {(
@@ -1727,7 +1724,7 @@ function ActivityPanel() {
                         >
                           {a.name}
                         </button>
-                        {pastPeriod(a, today) && (
+                        {customActivity(data, a).isPastPeriod(today) && (
                           <small className="activity-late">
                             Lewat periode · tandai Selesai atau Arsip
                           </small>
@@ -1741,9 +1738,7 @@ function ActivityPanel() {
                       )}
                       <span className="task-due">
                         {(({ done, total }) => `${done}/${total} selesai`)(
-                          progress(
-                            data.tasks.filter((t) => t.activity_id === a.id),
-                          ),
+                          customActivity(data, a).progress(),
                         )}
                       </span>
                       <label className="sr-only" htmlFor={"activity-" + a.id}>

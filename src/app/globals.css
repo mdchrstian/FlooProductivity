@@ -3479,3 +3479,7 @@ dialog::backdrop {
     flex: 1 1 100%;
   }
 }
+.activity-late-summary {
+  font-size: 13px;
+  margin: 0 0 16px;
+}

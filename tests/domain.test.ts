@@ -14,10 +14,15 @@ import {
   categorySchema,
   activitySchema,
 } from "../src/lib/validation";
-import { localDeadline, dayKey, taskGroups, pastPeriod } from "../src/lib/time";
+import { localDeadline, dayKey, taskGroups } from "../src/lib/time";
 import { eventTemplates } from "../src/lib/templates";
 import type { Task } from "../src/lib/types";
-import { progress } from "../src/lib/activity";
+import {
+  CourseActivity,
+  CommitteeActivity,
+  CustomActivity,
+  type ActivityModel,
+} from "../src/lib/activity";
 const task: Task = {
   id: "x",
   course_id: "7a6c61e0-9d80-41e3-bddc-6877f40d2207",
@@ -316,18 +321,68 @@ test("Category needs a name; Activity period cannot end before it starts", () =>
     false,
   );
 });
-test("Activity is past its period only while active and after its end date", () => {
-  const a = { status: "active", end_date: "2026-11-29" };
-  assert.equal(pastPeriod(a, "2026-11-30"), true);
-  assert.equal(pastPeriod(a, "2026-11-29"), false);
-  assert.equal(pastPeriod({ ...a, status: "completed" }, "2026-12-30"), false);
-  assert.equal(pastPeriod({ ...a, end_date: null }, "2026-12-30"), false);
+test("Custom Activity is past its period only while active and after its end date", () => {
+  const a = {
+    id: "a",
+    name: "Gemastik",
+    status: "active" as const,
+    end_date: "2026-11-29",
+  };
+  const make = (patch = {}) =>
+    new CustomActivity({ ...a, ...patch }, "Proyek", []);
+  assert.equal(make().isPastPeriod("2026-11-30"), true);
+  assert.equal(make().isPastPeriod("2026-11-29"), false);
+  assert.equal(make({ status: "completed" }).isPastPeriod("2026-12-30"), false);
+  assert.equal(make({ end_date: null }).isPastPeriod("2026-12-30"), false);
 });
-test("Progress is the share of done Tasks, zero when there are none", () => {
-  assert.deepEqual(progress([]), { done: 0, total: 0, percent: 0 });
+test("Progress is the share of done Tasks, per Activity and per part", () => {
+  const tasks = [
+    { status: "done" as const, part_id: "p" },
+    { status: "todo" as const, part_id: "p" },
+    { status: "done" as const, part_id: null },
+  ];
+  const a = new CustomActivity(
+    { id: "a", name: "Dies Natalis", status: "active", end_date: null },
+    "Kepanitiaan Kampus",
+    tasks,
+    [{ id: "p", name: "Acara", pic: "Rina", is_hidden: false }],
+  );
+  assert.deepEqual(a.progress(), { done: 2, total: 3, percent: 67 });
+  assert.deepEqual(a.parts[0].progress(), { done: 1, total: 2, percent: 50 });
+  assert.deepEqual(a.loose.progress(), { done: 1, total: 1, percent: 100 });
   assert.deepEqual(
-    progress([{ status: "done" }, { status: "todo" }, { status: "done" }]),
-    { done: 2, total: 3, percent: 67 },
+    new CustomActivity(
+      { id: "b", name: "Kosong", status: "active", end_date: null },
+      "X",
+      [],
+    ).progress(),
+    {
+      done: 0,
+      total: 0,
+      percent: 0,
+    },
+  );
+});
+test("Each activity kind decides when it is past its period (polymorphism)", () => {
+  const today = "2026-11-30";
+  const list: ActivityModel[] = [
+    new CourseActivity({ id: "c", name: "Basis Data", credits: 3 }, [
+      { status: "todo" },
+    ]),
+    new CommitteeActivity(
+      { id: "e", name: "Seminar", deadline_at: "2026-11-20T15:59:00Z" },
+      [{ status: "todo" }],
+      "Asia/Makassar",
+    ),
+    new CommitteeActivity(
+      { id: "f", name: "Bazar", deadline_at: "2026-11-20T15:59:00Z" },
+      [{ status: "done" }],
+      "Asia/Makassar",
+    ),
+  ];
+  assert.deepEqual(
+    list.filter((m) => m.isPastPeriod(today)).map((m) => m.label()),
+    ["Kepanitiaan · Seminar"],
   );
 });
 test("A Task part is only allowed on an Activity Task", () => {

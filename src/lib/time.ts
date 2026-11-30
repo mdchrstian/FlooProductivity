@@ -13,13 +13,6 @@ export function localDeadline(value: string, zone: string): string {
 export function dayKey(value: string, zone: string) {
   return DateTime.fromISO(value).setZone(zone).toISODate()!;
 }
-// An active Activity whose end date is before today should be marked done or archived.
-export function pastPeriod(
-  a: { status: string; end_date: string | null },
-  today: string,
-) {
-  return a.status === "active" && !!a.end_date && a.end_date < today;
-}
 export function formatDeadline(value: string, zone: string) {
   return DateTime.fromISO(value)
     .setZone(zone)
