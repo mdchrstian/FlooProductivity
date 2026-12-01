@@ -388,14 +388,6 @@ export default function WorkspaceShell({
         <Link href="/dashboard" className="wordmark">
           floo<span>.</span>
         </Link>
-        <p className="brand-caption">Your day, in flow.</p>
-        <div className="workspace-identity">
-          <span className="workspace-monogram">F</span>
-          <div>
-            <strong>Ruang pribadimu</strong>
-            <small>Untuk rencana dan langkahmu</small>
-          </div>
-        </div>
         <p className="workspace-label">Ruang belajarmu</p>
         <nav aria-label="Navigasi utama">
           {nav
@@ -549,7 +541,6 @@ export default function WorkspaceShell({
           ) : null}
         </main>
         <footer className="workspace-footer">
-          <span>Ruang kecil untuk rencana besar.</span>
           <span>FLOO · {data?.settings.timezone || "Ruang pribadimu"}</span>
         </footer>
       </div>
@@ -927,25 +918,15 @@ function Dashboard() {
     .filter((t) => dayKey(t.deadline_at, zone) === selectedDay)
     .sort((a, b) => a.deadline_at.localeCompare(b.deadline_at));
   const percent = total ? Math.round((done.length / total) * 100) : 0;
-  const period =
-    today.hour < 11 && today.hour >= 5
-      ? "pagi"
-      : today.hour < 15 && today.hour >= 11
-        ? "siang"
-        : today.hour < 18 && today.hour >= 15
-          ? "sore"
-          : "malam";
   return (
     <>
       <div className="page-heading">
         <div>
-          <h1>
-            Selamat {period}, <span>{data.profile.name.split(" ")[0]}.</span>
-          </h1>
+          <h1>{today.setLocale("id").toFormat("cccc, d LLLL")}</h1>
           <p>
             {total
-              ? `Ada ${total - done.length} tugas aktif di ruangmu. Satu per satu, kamu bisa.`
-              : "Ruangmu sudah siap. Mulai dari mata kuliah pertamamu."}
+              ? `${total - done.length} tugas aktif · ${groups.overdue.length} terlambat`
+              : "Belum ada tugas. Mulai dari mata kuliah pertamamu"}
           </p>
         </div>
         {hasContent && (
@@ -1006,42 +987,33 @@ function Dashboard() {
         <>
           <div className="summary">
             <div>
-              <span className="stat-label">
-                Terlambat <Icon name="clock" />
-              </span>
+              <span className="stat-label">Terlambat</span>
               <strong>{groups.overdue.length}</strong>
+              <small>Melewati deadline</small>
+            </div>
+            <div>
+              <span className="stat-label">Deadline hari ini</span>
+              <strong>{groups.today.length}</strong>
               <small>
-                {groups.overdue.length
-                  ? "Perlu kamu lihat kembali"
-                  : "Belum ada yang terlewat"}
+                Sampai {today.setLocale("id").toFormat("d LLL")} 23.59
               </small>
             </div>
             <div>
-              <span className="stat-label">
-                Deadline hari ini <Icon name="calendar" />
-              </span>
-              <strong>{groups.today.length}</strong>
-              <small>Fokus pada langkah hari ini</small>
-            </div>
-            <div>
-              <span className="stat-label">
-                7 hari mendatang <Icon name="book" />
-              </span>
+              <span className="stat-label">7 hari mendatang</span>
               <strong>{groups.upcoming.length}</strong>
-              <small>Ruang untuk menyiapkan diri</small>
+              <small>
+                {today.plus({ days: 1 }).setLocale("id").toFormat("d LLL")} –{" "}
+                {today.plus({ days: 7 }).setLocale("id").toFormat("d LLL")}
+              </small>
             </div>
             <div>
-              <span className="stat-label">
-                Tugas selesai <Icon name="check" />
-              </span>
+              <span className="stat-label">Tugas selesai</span>
               <strong>
                 {done.length}
                 <small> / {total}</small>
               </strong>
               <small>
-                {total
-                  ? `${percent}% dari seluruh tugas`
-                  : "Langkah pertamamu dimulai di sini"}
+                {total ? `${percent}% dari seluruh tugas` : "Belum ada tugas"}
               </small>
             </div>
           </div>
@@ -1074,7 +1046,9 @@ function Dashboard() {
                       <button
                         key={key}
                         className={
-                          "week-day " + (selectedDay === key ? "active" : "")
+                          "week-day " +
+                          (selectedDay === key ? "active " : "") +
+                          (key === today.toISODate() ? "today" : "")
                         }
                         aria-pressed={selectedDay === key}
                         aria-label={
@@ -1182,10 +1156,8 @@ function Dashboard() {
             <aside className="dashboard-side-column">
               <section className="progress-panel">
                 <div className="progress-heading">
-                  <Icon name="check" />
-                  <h2>Progres belajarmu</h2>
+                  <h2>Progres tugas</h2>
                 </div>
-                <p>Pelan-pelan, tetap berjalan.</p>
                 <div className="progress-ring">
                   <svg
                     viewBox="0 0 200 200"
@@ -1215,7 +1187,7 @@ function Dashboard() {
                   tugas sudah selesai
                 </p>
                 <button
-                  className="primary full"
+                  className="text-button progress-link"
                   onClick={() => {
                     setFilter("done");
                     document.getElementById("task-panel")?.scrollIntoView({
@@ -1230,9 +1202,6 @@ function Dashboard() {
                 >
                   Lihat yang selesai <Icon name="arrow" />
                 </button>
-                <span className="progress-footnote">
-                  Satu hal dalam satu waktu.
-                </span>
               </section>
               {academic && (
                 <section className="panel courses-overview">
@@ -1277,10 +1246,6 @@ function Dashboard() {
                   </Link>
                 </section>
               )}
-              <div className="calendar-note">
-                <Icon name="calendar" />
-                <p>Integrasi Google Calendar hadir pada tahap berikutnya.</p>
-              </div>
             </aside>
           </div>
         </>
